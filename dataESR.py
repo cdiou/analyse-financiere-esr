@@ -101,15 +101,16 @@ if not df.empty:
     
     anvpca_targets = [
         "grenoble inp", "institut polytechnique de grenoble",
+        "toulouse inp",
         "inalco", "institut national des langues et civilisations orientales",
         "inp toulouse", "institut national polytechnique de toulouse",
         "observatoire de paris", "observatoire paris",
-        "paris-saclay", "paris saclay",
+        "université paris-saclay", "université paris saclay",  
         "sorbonne paris nord", "paris 13", "paris-xiii",
         "nouvelle-calédonie", "nouvelle caledonie",
         "bretagne sud", "bretagne-sud",
         "clermont auvergne",
-        "côte d'azur",
+        "université côte d'azur",
         "angers",
         "artois",
         "avignon",

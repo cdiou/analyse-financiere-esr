@@ -41,11 +41,8 @@ else:
     st.info("👋 Bienvenue ! Veuillez glisser le fichier de données dans la barre latérale pour initialiser l'application.")
 
 st.sidebar.header("🔄 Mise à jour du fichier")
-
-# MISE À JOUR : Configuration de l'URL d'export JSON direct demandée
-url_json_direct = "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-operateurs-indicateurs-financiers/exports/json/?lang=fr&timezone=Europe%2FParis"
-st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_json_direct)
-
+url_ministere = "https://enseignementsup-recherche.gouv.fr"
+st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_ministere)
 fichier_uploade = st.sidebar.file_uploader("2. Glissez le fichier JSON reçu ici :", type=["json"])
 
 if fichier_uploade is not None:
@@ -94,13 +91,73 @@ if not df.empty:
         "institut national des sciences appliquées", "insa", 
         "école nationale supérieure", 
         "école nationale d'ingénieur", "eni", 
-        "toulouse capitole",
-        "toulouse iii", "paul sabatier"
+        "toulouse capitole"
     ]
     auref_existants = [
         e for e in liste_etab 
         if any(target.lower() in e.lower() for target in auref_targets) 
         and not any(excl in e.lower() for excl in auref_exclusions)
+    ]
+    
+    anvpca_targets = [
+        "grenoble inp", "institut polytechnique de grenoble",
+        "inalco", "institut national des langues et civilisations orientales",
+        "inp toulouse", "institut national polytechnique de toulouse",
+        "observatoire de paris", "observatoire paris",
+        "paris-saclay", "paris saclay",
+        "sorbonne paris nord", "paris 13", "paris-xiii",
+        "nouvelle-calédonie", "nouvelle caledonie",
+        "bretagne sud", "bretagne-sud",
+        "clermont auvergne",
+        "côte d'azur",
+        "angers",
+        "artois",
+        "avignon",
+        "bourgogne",
+        "caen normandie", "caen",
+        "corse", "pasquale paoli",
+        "polynésie française",
+        "lille",
+        "limoges",
+        "lorraine",
+        "lyon 3", "lyon-iii", "jean moulin",
+        "nantes",
+        "paris cité",
+        "reims",
+        "rennes 1", "rennes-i", "université de rennes",
+        "rennes 2", "rennes-ii", "rennes ii",
+        "strasbourg",
+        "toulon",
+        "tours",
+        "orléans",
+        "littoral",
+        "evry", "évry",
+        "grenoble alpes",
+        "le havre", "du havre",
+        "lyon 1", "lyon-i", "claude bernard",
+        "marie et louis pasteur", "franche-comté", "besançon",
+        "montpellier",
+        "panthéon-sorbonne", "panthéon sorbonne", "paris 1", "paris-i",
+        "paris nanterre", "paris 10", "paris-x",
+        "polytechnique hauts-de-france", "polytechnique des hauts-de-france",
+        "saint-etienne", "saint-étienne", "jean monnet",
+        "savoie mont blanc", "savoie mont-blanc",
+        "jean jaurès", "jean jaures", "toulouse 2", "toulouse-ii"
+    ]
+    anvpca_exclusions = [
+        "comue", 
+        "institut national des sciences appliquées", "insa", 
+        "école nationale supérieure", 
+        "école nationale d'ingénieur", "eni",
+        "paul-valéry", "paul valéry", "montpellier 3",
+        "lumière", "lyon 2",
+        "toulouse capitole", "toulouse 1", "paul sabatier", "toulouse 3", "toulouse iii",
+        "sciences po", "centrale", "mines", "bibliothèque", "bnu"
+    ]
+    anvpca_existants = [
+        e for e in liste_etab 
+        if any(target in e.lower() for target in anvpca_targets) 
+        and not any(excl in e.lower() for excl in anvpca_exclusions)
     ]
 
     sup_strict_targets = [
@@ -242,6 +299,8 @@ if not df.empty:
         etabs_groupes.update(initiative_existants)
     if st.sidebar.checkbox("🏫 Alliance Auref"):
         etabs_groupes.update(auref_existants)
+    if st.sidebar.checkbox("🤝 ANVPCA"):
+        etabs_groupes.update(anvpca_existants)
         
     st.sidebar.subheader("🏛️ Groupes - Code de l'éducation")
     if st.sidebar.checkbox("💎 Groupe Supérieur"):
@@ -267,6 +326,12 @@ if not df.empty:
     liste_pre_selectionnee = sorted(list(etabs_groupes))
     etabs_selectionnes = st.sidebar.multiselect("Sélection manuelle / ajustement :", options=liste_etab, default=liste_pre_selectionnee)
     
+    etab_surbrillance = st.sidebar.selectbox(
+        "⭐ Mettre en surbrillance (trait épais) :",
+        options=["Aucune"] + etabs_selectionnes,
+        index=0
+    )
+    
     st.sidebar.markdown("---")
     st.sidebar.subheader("📅 Période d'analyse")
     min_annee, max_annee = int(df[col_annee].min()), int(df[col_annee].max())
@@ -281,7 +346,6 @@ if not df.empty:
     st.sidebar.markdown("---")
     st.sidebar.subheader("⚙️ Options du graphique global")
     nb_top = st.sidebar.slider("Taille du Top National :", min_value=5, max_value=100, value=15, step=5)
-    nb_flop = st.sidebar.slider("Taille du Flop National :", min_value=5, max_value=100, value=15, step=5)
 
     exclusions = [col_annee, col_etab, "uai_identifiant", "code_de_la_commune", "code_de_l_academie", "code_de_la_region", "rce", "vague", "commune", "academie", "region", "etablissement_id_paysage", "source"]
     colonnes_numeriques = df.select_dtypes(include=['number']).columns.tolist()
@@ -306,13 +370,26 @@ if not df.empty:
                 df_evt[col_annee] = df_evt[col_annee].astype(str)
                 df_melted = df_evt.melt(id_vars=[col_etab, col_annee], value_vars=indicateurs_choisis, var_name="Indicateur", value_name="Montant")
                 df_melted["Indicateur"] = df_melted["Indicateur"].map(labels_propres)
+                
                 if len(etabs_selectionnes) == 1:
-                    fig_line = px.line(df_melted, x=col_annee, y="Montant", color="Indicateur", title=f"Suivi annuel pour {etabs_selectionnes}", markers=True)
+                    fig_line = px.line(df_melted, x=col_annee, y="Montant", color="Indicateur", title=f"Suivi annuel pour {etabs_selectionnes[0]}", markers=True)
                 else:
                     fig_line = px.line(df_melted, x=col_annee, y="Montant", color=col_etab, line_dash="Indicateur", title="Comparatif historique croisé", markers=True)
+                
+                if etab_surbrillance != "Aucune":
+                    fig_line.for_each_trace(
+                        lambda t: t.update(
+                            line=dict(color="#E63946", width=6),
+                            marker=dict(color="#E63946", size=10)
+                        )
+                        if (etab_surbrillance in t.name or len(etabs_selectionnes) == 1)
+                        else t.update(line=dict(width=1.5), opacity=0.5)
+                    )
+                    
                 st.plotly_chart(fig_line, use_container_width=True)
             else:
                 st.info("💡 Sélectionnez des établissements à gauche pour tracer les courbes.")
+
                     
             st.write("---")
             if annee_selectionnee:
@@ -329,6 +406,14 @@ if not df.empty:
                         if not df_sel_melted.empty:
                             fig_bar_sel = px.bar(df_sel_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title="Structure interne du groupe")
                             fig_bar_sel.update_layout(yaxis={'categoryorder':'total ascending'}, height=300 + (len(df_selection_clean) * 25))
+                            
+                            if etab_surbrillance != "Aucune":
+                                fig_bar_sel.for_each_trace(
+                                    lambda t: t.update(
+                                        marker_color=["#E63946" if y == etab_surbrillance else t.marker.color for y in t.y]
+                                    )
+                                )
+                                
                             st.plotly_chart(fig_bar_sel, use_container_width=True)
                         else: st.warning("Aucune donnée disponible.")
                     else: st.info("💡 Sélectionnez des établissements.")
@@ -337,27 +422,22 @@ if not df.empty:
                     st.write("### 🌐 Contexte National Global")
                     df_global_clean = df_annee_base.dropna(subset=indicateurs_choisis)
                     if not df_global_clean.empty:
-                        tab_top, tab_flop = st.tabs(["📈 Top National", "📉 Flop National"])
-                        
-                        with tab_top:
-                            top_df = df_global_clean.nlargest(nb_top, indicateurs_choisis)
-                            df_glob_melted = top_df.melt(id_vars=[col_etab], value_vars=indicateurs_choisis, var_name="Indicateur", value_name="Montant").dropna()
-                            df_glob_melted["Indicateur"] = df_glob_melted["Indicateur"].map(labels_propres)
-                            if not df_glob_melted.empty:
-                                fig_bar_glob = px.bar(df_glob_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title=f"Top National (Plus hautes valeurs)")
-                                fig_bar_glob.update_layout(yaxis={'categoryorder':'total ascending'}, height=300 + (nb_top * 20))
-                                st.plotly_chart(fig_bar_glob, use_container_width=True)
-                            else: st.warning("Aucune donnée disponible.")
+                        top_df = df_global_clean.nlargest(nb_top, indicateurs_choisis)
+                        df_glob_melted = top_df.melt(id_vars=[col_etab], value_vars=indicateurs_choisis, var_name="Indicateur", value_name="Montant").dropna()
+                        df_glob_melted["Indicateur"] = df_glob_melted["Indicateur"].map(labels_propres)
+                        if not df_glob_melted.empty:
+                            fig_bar_glob = px.bar(df_glob_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title=f"Top National")
+                            fig_bar_glob.update_layout(yaxis={'categoryorder':'total ascending'}, height=300 + (nb_top * 20))
                             
-                        with tab_flop:
-                            flop_df = df_global_clean.nsmallest(nb_flop, indicateurs_choisis)
-                            df_flop_melted = flop_df.melt(id_vars=[col_etab], value_vars=indicateurs_choisis, var_name="Indicateur", value_name="Montant").dropna()
-                            df_flop_melted["Indicateur"] = df_flop_melted["Indicateur"].map(labels_propres)
-                            if not df_flop_melted.empty:
-                                fig_bar_flop = px.bar(df_flop_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title=f"Flop National (Plus basses valeurs)")
-                                fig_bar_flop.update_layout(yaxis={'categoryorder':'total descending'}, height=300 + (nb_flop * 20))
-                                st.plotly_chart(fig_bar_flop, use_container_width=True)
-                            else: st.warning("Aucune donnée disponible.")
+                            if etab_surbrillance != "Aucune":
+                                fig_bar_glob.for_each_trace(
+                                    lambda t: t.update(
+                                        marker_color=["#E63946" if y == etab_surbrillance else t.marker.color for y in t.y]
+                                    )
+                                )
+                                
+                            st.plotly_chart(fig_bar_glob, use_container_width=True)
+                        else: st.warning("Aucune donnée disponible.")
                     else: st.warning("Aucune donnée disponible pour cette année.")
             else: st.info("💡 Veuillez charger un fichier de données.")
                     

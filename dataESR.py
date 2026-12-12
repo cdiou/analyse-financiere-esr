@@ -10,9 +10,65 @@ st.set_page_config(page_title="Indicateurs Financiers ESR", page_icon="📊", la
 st.title("📊 Analyse Multi-Indicateurs des Opérateurs de l'ESR")
 
 FICHIER_JSON = "fr-esr-operateurs-indicateurs-financiers.json"
+CONFIG_FILE = "config_etablissements.json"
+INIT_CONFIG_FILE = "config_etablissements_init.json"
 
+# --- Gestion de la configuration persistante ---
+def save_config(cfg):
+    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+def load_config():
+    # 1. Essayer de charger le fichier de configuration persistant
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if "checkboxes" not in data:
+                    data["checkboxes"] = {}
+                if "nb_top" not in data:
+                    data["nb_top"] = 15
+                if "top_univ_seulement" not in data:
+                    data["top_univ_seulement"] = True
+                return data
+        except Exception as e:
+            st.sidebar.error(f"Erreur de lecture de {CONFIG_FILE} : {e}")
+
+    # 2. Sinon, charger le fichier initial d'initialisation
+    if os.path.exists(INIT_CONFIG_FILE):
+        try:
+            with open(INIT_CONFIG_FILE, "r", encoding="utf-8") as f:
+                init_data = json.load(f)
+            if "checkboxes" not in init_data:
+                init_data["checkboxes"] = {}
+            if "nb_top" not in init_data:
+                init_data["nb_top"] = 15
+            if "top_univ_seulement" not in init_data:
+                init_data["top_univ_seulement"] = True
+            save_config(init_data)
+            return init_data
+        except Exception as e:
+            st.sidebar.error(f"Erreur de lecture de {INIT_CONFIG_FILE} : {e}")
+
+    # 3. Secours ultime si aucun fichier n'est trouvé
+    fallback = {
+        "alliances": {"udice": [], "initiative": [], "auref": [], "anvpca": []},
+        "groupes": {"superieur": [], "groupe_1": [], "groupe_2": []},
+        "typologies": {"avec_sante": [], "sans_sante": [], "sciences_med": [], "droit_eco": [], "lettres_shs": []},
+        "etab_mis_en_evidence": "Aucune",
+        "periode_analyse": None,
+        "checkboxes": {},
+        "nb_top": 15,
+        "top_univ_seulement": True
+    }
+    save_config(fallback)
+    return fallback
+
+config = load_config()
+
+# --- Chargement des données ---
 @st.cache_data
-def load_api_json_local():
+def load_api_json_local(mtime):
     if os.path.exists(FICHIER_JSON):
         try:
             with open(FICHIER_JSON, "r", encoding="utf-8") as f:
@@ -30,18 +86,19 @@ def load_api_json_local():
     else:
         return pd.DataFrame()
 
-df = load_api_json_local()
+file_mtime = os.path.getmtime(FICHIER_JSON) if os.path.exists(FICHIER_JSON) else 0
+df = load_api_json_local(file_mtime).copy()
 
 if os.path.exists(FICHIER_JSON):
-    timestamp_mod = os.path.getmtime(FICHIER_JSON)
-    date_Fichier = datetime.fromtimestamp(timestamp_mod).strftime('%d/%m/%Y à %H:%M')
+    date_Fichier = datetime.fromtimestamp(file_mtime).strftime('%d/%m/%Y à %H:%M')
     st.write(f"📅 **Dernière mise à jour du fichier de données :** {date_Fichier}")
 else:
     st.write("📅 **Aucun fichier de données chargé actuellement.**")
     st.info("👋 Bienvenue ! Veuillez glisser le fichier de données dans la barre latérale pour initialiser l'application.")
 
+# --- Barre latérale : Upload ---
 st.sidebar.header("🔄 Mise à jour du fichier")
-url_ministere = "https://enseignementsup-recherche.gouv.fr"
+url_ministere = "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-operateurs-indicateurs-financiers/exports/json/?lang=fr&timezone=Europe%2FBerlin"
 st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_ministere)
 fichier_uploade = st.sidebar.file_uploader("2. Glissez le fichier JSON reçu ici :", type=["json"])
 
@@ -65,298 +122,249 @@ if not df.empty:
     df = df.dropna(subset=[col_annee])
     df[col_annee] = df[col_annee].astype(int)
     
-    st.sidebar.header("🎯 Filtres et Paramètres")
     liste_etab = sorted(df[col_etab].dropna().unique())
-    
-    udice_targets = ["Aix-Marseille Université", "Université d'Aix-Marseille", "Sorbonne Université", "Université Claude Bernard - Lyon 1", "Université Lyon 1 - Claude Bernard", "Université Côte d'Azur", "Université Grenoble Alpes", "Université Paris Cité", "Université Paris sciences et lettres", "Université Paris Sciences et Lettres", "Université PSL", "Université de Bordeaux", "Université de Lorraine", "Université de Montpellier", "Université de Strasbourg", "Université Paris-Saclay"]
-    udice_existants = [e for e in liste_etab if any(target.lower() in e.lower() for target in udice_targets) and not "paul" in e.lower()]
 
-    initiative_targets = ["CY Cergy Paris Université", "Université de Cergy-Pontoise", "Université Clermont Auvergne", "Université Gustave Eiffel", "Université de Lille", "Université de Nantes", "Nantes Université", "Université de Pau et des Pays de l'Adour", "Université de Pau"]
-    initiative_existants = [e for e in liste_etab if any(target.lower() in e.lower() for target in initiative_targets)]
-	
-    auref_targets = [
-        "Artois", "Angers", "Avignon", "Bordeaux Montaigne", "Bordeaux-Montaigne", 
-        "Bretagne Sud", "Bretagne-Sud", "Caen Normandie", "Caen", "Corse", "Pasquale Paoli", 
-        "Champollion", "Guyane", "Haute Alsace", "Haute-Alsace", "Mulhouse", "Polytechnique Hauts-de-France", 
-        "Polytechnique des Hauts-de-France", "La Rochelle", "Le Havre", "Le Mans", "Limoges", 
-        "Lumière Lyon 2", "Lumière - Lyon 2", "Jean Moulin Lyon 3", "Jean Moulin - Lyon 3", 
-        "Mayotte", "Paul Valéry", "Paul-Valéry", "Montpellier 3", "Nîmes", "Unîmes", 
-        "Paris 8", "Vincennes", "Orléans", "Pau", "Pays de l'Adour", "Perpignan", "Via Domitia", 
-        "Picardie", "Jules Verne", "Poitiers", "Reims", "Champagne-Ardenne", "Rennes 2", 
-        "Rouen", "Savoie Mont-Blanc", "Savoie Mont Blanc", "Jean Monnet", "Saint-Étienne", 
-        "Saint-Etienne", "Toulon", "Tours", "Littoral", "Paris Nanterre", "Paris 10", "CNAM"
-    ]
-    auref_exclusions = [
-        "comue", 
-        "institut national des sciences appliquées", "insa", 
-        "école nationale supérieure", 
-        "école nationale d'ingénieur", "eni", 
-        "toulouse capitole"
-    ]
-    auref_existants = [
-        e for e in liste_etab 
-        if any(target.lower() in e.lower() for target in auref_targets) 
-        and not any(excl in e.lower() for excl in auref_exclusions)
-    ]
-    
-    anvpca_targets = [
-        "grenoble inp", "institut polytechnique de grenoble",
-        "toulouse inp",
-        "inalco", "institut national des langues et civilisations orientales",
-        "inp toulouse", "institut national polytechnique de toulouse",
-        "observatoire de paris", "observatoire paris",
-        "université paris-saclay", "université paris saclay",  
-        "sorbonne paris nord", "paris 13", "paris-xiii",
-        "nouvelle-calédonie", "nouvelle caledonie",
-        "bretagne sud", "bretagne-sud",
-        "clermont auvergne",
-        "université côte d'azur",
-        "angers",
-        "artois",
-        "avignon",
-        "bourgogne",
-        "caen normandie", "caen",
-        "corse", "pasquale paoli",
-        "polynésie française",
-        "lille",
-        "limoges",
-        "lorraine",
-        "lyon 1", "lyon-i", "claude bernard",
-        "lyon 3", "lyon-iii", "jean moulin",
-        "nantes",
-        "paris cité",
-        "reims",
-        "rennes 1", "rennes-i", "université de rennes",
-        "rennes 2", "rennes-ii", "rennes ii",
-        "strasbourg",
-        "toulon",
-        "tours",
-        "orléans",
-        "littoral",
-        "evry", "évry",
-        "grenoble alpes",
-        "le havre", "du havre",
-        "marie et louis pasteur", "franche-comté", "besançon",
-        "montpellier",
-        "panthéon-sorbonne", "panthéon sorbonne", "paris 1", "paris-i",
-        "paris nanterre", "paris 10", "paris-x",
-        "polytechnique hauts-de-france", "polytechnique des hauts-de-france",
-        "saint-etienne", "saint-étienne", "jean monnet",
-        "savoie mont blanc", "savoie mont-blanc",
-        "jean jaurès", "jean jaures", "toulouse 2", "toulouse-ii"
-    ]
-    anvpca_exclusions = [
-        "comue", 
-        "institut national des sciences appliquées", "insa", 
-        "école nationale supérieure", 
-        "école nationale d'ingénieur", "eni",
-        "paul-valéry", "paul valéry", "montpellier 3",
-        "lumière", "lyon 2",
-        "toulouse capitole", "toulouse 1", "paul sabatier", "toulouse 3", "toulouse iii",
-        "sciences po", "centrale", "mines", "bibliothèque", "bnu"
-    ]
-    anvpca_existants = [
-        e for e in liste_etab 
-        if any(target in e.lower() for target in anvpca_targets) 
-        and not any(excl in e.lower() for excl in anvpca_exclusions)
+    # --- Filtres et Paramètres ---
+    st.sidebar.header("🎯 Filtres et Paramètres")
+
+    with st.sidebar.expander("🛠️ Gérer les listes d'établissements", expanded=False):
+        st.caption("Modifiez les listes ci-dessous. Les changements seront mémorisés d'une session à l'autre.")
+        
+        # --- Bouton de réinitialisation ---
+        if st.button("🔄 Recharger la liste d'établissements par défaut", type="secondary"):
+            if os.path.exists(INIT_CONFIG_FILE):
+                try:
+                    with open(INIT_CONFIG_FILE, "r", encoding="utf-8") as f:
+                        init_data = json.load(f)
+                    if "checkboxes" not in init_data:
+                        init_data["checkboxes"] = {}
+                    if "nb_top" not in init_data:
+                        init_data["nb_top"] = 15
+                    if "top_univ_seulement" not in init_data:
+                        init_data["top_univ_seulement"] = True
+                    save_config(init_data)
+                    config = init_data
+                    st.success("Listes par défaut rechargées !")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Erreur lors du rechargement : {e}")
+            else:
+                st.error(f"Fichier {INIT_CONFIG_FILE} introuvable.")
+                
+        st.markdown("---")
+        
+        st.subheader("Alliances")
+        cfg_udice = st.multiselect("Udice", liste_etab, default=config["alliances"].get("udice", []))
+        cfg_init = st.multiselect("L'Initiative", liste_etab, default=config["alliances"].get("initiative", []))
+        cfg_auref = st.multiselect("Auref", liste_etab, default=config["alliances"].get("auref", []))
+        cfg_anvpca = st.multiselect("ANVPCA", liste_etab, default=config["alliances"].get("anvpca", []))
+        
+        st.subheader("Groupes (Code Éduc.)")
+        cfg_sup = st.multiselect("Groupe Supérieur", liste_etab, default=config["groupes"].get("superieur", []))
+        cfg_g1 = st.multiselect("Groupe I", liste_etab, default=config["groupes"].get("groupe_1", []))
+        cfg_g2 = st.multiselect("Groupe II", liste_etab, default=config["groupes"].get("groupe_2", []))
+        
+        st.subheader("Typologies")
+        cfg_sante = st.multiselect("Avec santé", liste_etab, default=config["typologies"].get("avec_sante", []))
+        cfg_sans = st.multiselect("Sans santé", liste_etab, default=config["typologies"].get("sans_sante", []))
+        cfg_sci = st.multiselect("Scientifique/Médicale", liste_etab, default=config["typologies"].get("sciences_med", []))
+        cfg_droit = st.multiselect("Droit et économie", liste_etab, default=config["typologies"].get("droit_eco", []))
+        cfg_lettres = st.multiselect("Lettres et SHS", liste_etab, default=config["typologies"].get("lettres_shs", []))
+        
+        if st.button("💾 Enregistrer ces listes", type="primary"):
+            config["alliances"] = {"udice": cfg_udice, "initiative": cfg_init, "auref": cfg_auref, "anvpca": cfg_anvpca}
+            config["groupes"] = {"superieur": cfg_sup, "groupe_1": cfg_g1, "groupe_2": cfg_g2}
+            config["typologies"] = {"avec_sante": cfg_sante, "sans_sante": cfg_sans, "sciences_med": cfg_sci, "droit_eco": cfg_droit, "lettres_shs": cfg_lettres}
+            save_config(config)
+            st.success("Listes mises à jour et sauvegardées !")
+            st.rerun()
+
+    # --- Initialisation propre de l'état ---
+    if "multiselect_etabs" not in st.session_state:
+        st.session_state["multiselect_etabs"] = []
+
+    checkbox_keys = [
+        "cb_udice", "cb_init", "cb_auref", "cb_anvpca",
+        "cb_sup", "cb_g1", "cb_g2",
+        "cb_sante", "cb_sans", "cb_sci", "cb_droit", "cb_lettres"
     ]
 
-    sup_strict_targets = [
-        "Aix-Marseille Université", "Université d'Aix-Marseille", "Sorbonne Université",
-        "Université Claude Bernard - Lyon 1", "Université Lyon 1 - Claude Bernard", "Université Grenoble Alpes",
-        "Université Paris Cité", "Université Paris-Saclay", "Université de Bordeaux", "Université de Lille",
-        "Université de Lorraine", "Université de Montpellier", "Université de Strasbourg",
-        "Université Toulouse III", "Université Toulouse III - Paul Sabatier", "Université de Toulouse"
-    ]
-    groupe_sup_existants = [e for e in liste_etab if e in sup_strict_targets or any(t.lower() in e.lower() for t in ["toulouse iii", "paul sabatier"])]
+    saved_cb = config.get("checkboxes", {})
+    for k in checkbox_keys:
+        if k not in st.session_state:
+            st.session_state[k] = saved_cb.get(k, False)
 
-    g1_strict_targets = [
-        "CY Cergy Paris Université", "Université de Cergy-Pontoise", "Université d'Angers",
-        "Université de Picardie Jules Verne", "Université d'Amiens", "Université de Franche-Comté", 
-        "Université de Besançon", "Université Marie et Louis Pasteur", "Université de Bretagne Occidentale", 
-        "Université de Brest", "Université de Caen Normandie", "Université de Caen", "Université Clermont Auvergne",
-        "Université Côte d'Azur", "Université de Bourgogne", "Université de Dijon", "Université Gustave Eiffel",
-        "Université de Limoges", "Université de Nantes", "Nantes Université", "Université d'Orléans",
-        "Université Paris 1 - Panthéon Sorbonne", "Université Paris-I", "Université Paris I", "Université Paris Nanterre", 
-        "Université Paris-X", "Université Paris 10", "Université Paris-Est Créteil", "Université Paris-XII", 
-        "Université Paris 12", "Université Sorbonne Paris Nord", "Université Paris-XIII", "Université Paris 13",
-        "Université de Poitiers", "Université de Reims Champagne-Ardenne", "Université de Reims", "Université de Rennes", 
-        "Université de Rennes 1", "Université Rennes-I", "Université de Rouen Normandie", "Université de Rouen",
-        "Université Toulouse - Jean Jaurès", "Université Toulouse II", "Université Toulouse-II", "Université de Tours"
-    ]
-    groupe_1_existants = [
-        e for e in liste_etab 
-        if (e in g1_strict_targets or any(t.lower() in e.lower() for t in ["picardie jules verne", "caen normandie", "panthéon sorbonne", "paris nanterre", "sorbonne paris nord", "reims champagne", "rouen normandie", "jean jaurès", "franche-comté", "marie et louis pasteur"]))
-        and not any(ex in e.lower() for ex in ["institut national des sciences appliquées", "insa"])
-    ]
+    # --- Fonction de mise à jour automatique via callback ---
+    def update_selection_from_checkboxes():
+        mapping = {
+            "cb_udice": config["alliances"].get("udice", []),
+            "cb_init": config["alliances"].get("initiative", []),
+            "cb_auref": config["alliances"].get("auref", []),
+            "cb_anvpca": config["alliances"].get("anvpca", []),
+            "cb_sup": config["groupes"].get("superieur", []),
+            "cb_g1": config["groupes"].get("groupe_1", []),
+            "cb_g2": config["groupes"].get("groupe_2", []),
+            "cb_sante": config["typologies"].get("avec_sante", []),
+            "cb_sans": config["typologies"].get("sans_sante", []),
+            "cb_sci": config["typologies"].get("sciences_med", []),
+            "cb_droit": config["typologies"].get("droit_eco", []),
+            "cb_lettres": config["typologies"].get("lettres_shs", []),
+        }
+        
+        groupes_coches = set()
+        current_cb_state = {}
+        
+        for key, items in mapping.items():
+            val = st.session_state.get(key, False)
+            current_cb_state[key] = val
+            if val:
+                groupes_coches.update(items)
+                
+        valides = [e for e in sorted(list(groupes_coches)) if e in liste_etab]
+        st.session_state["multiselect_etabs"] = valides
+        
+        config["checkboxes"] = current_cb_state
+        save_config(config)
 
-    g2_strict_targets = [
-        "Université des Antilles", "Université d'Artois", "Université d'Avignon", "Université Bordeaux Montaigne", 
-        "Université Bordeaux-III", "Université Bordeaux 3", "Université de Bretagne Sud", "Université de Bretagne-Sud",
-        "Université Savoie Mont Blanc", "Université de Chambéry", "Université de Corse Pasquale Paoli", "Université de Corse",
-        "Université d'Evry Paris-Saclay", "Université d'Evry-Val d'Essonne", "Université d'Évry-Val-d'Essonne",
-        "Université Le Havre Normandie", "Université du Havre", "Université de La Réunion", "Université de La Rochelle",
-        "Université du Littoral", "Université du Littoral Côte d'Opale", "Université Lumière - Lyon 2", "Université Lumière Lyon 2", 
-        "Université Lyon-II", "Université Lyon II", "Université Jean Moulin - Lyon 3", "Université Jean Moulin Lyon 3", 
-        "Université Lyon-III", "Université Lyon III", "Le Mans Université", "Université du Mans", "Université de Montpellier Paul-Valéry", 
-        "Université de Montpellier-Paul Valéry", "Université Montpellier-III", "Université Montpellier 3", "Université de Montpellier Paul-Val-ry", 
-        "Université Paul-Valéry - Montpellier 3", "Université de Haute-Alsace", "Université de Haute Alsace", "Université de Mulhouse",
-        "Université Panthéon-Assas", "Université Paris-II", "Université Paris II", "Université Sorbonne Nouvelle", "Université Paris-III", 
-        "Université Paris III", "Université Paris 8", "Université Paris-VIII", "Université Paris VIII", "Université de Pau et des Pays de l'Adour", 
-        "Université de Pau", "Université de Perpignan Via Domitia", "Université de Perpignan", "Université polytechnique Hauts-de-France", 
-        "Université Polytechnique Hauts-de-France", "Université Rennes 2", "Université Rennes-II", "Université Rennes II", "Université Jean Monnet", 
-        "Université Jean Monnet - Saint-Etienne", "Université Jean Monnet Saint-Étienne", "Université de Saint-Etienne", "Université de Saint-Étienne",
-        "Université de Toulon", "Université Toulouse Capitole", "Université Toulouse-I", "Université Toulouse I", "Université Toulouse 1 Capitole",
-        "Université de Versailles-Saint-Quentin-en-Yvelines", "Université de Versailles Saint-Quentin-en-Yvelines"
-    ]
-    groupe_2_existants = [
-        e for e in liste_etab 
-        if (e in g2_strict_targets or any(t.lower() in e.lower() for t in ["bordeaux montaigne", "savoie mont blanc", "pasquale paoli", "le havre normandie", "littoral côte", "lumière - lyon 2", "jean moulin - lyon 3", "le mans université", "paul-valéry", "haute-alsace", "panthéon-assas", "sorbonne nouvelle", "pays de l'adour", "via domitia", "polytechnique hauts-de-france", "jean monnet", "toulouse capitole", "versailles saint-quentin"]))
-        and not any(ex in e.lower() for ex in ["institut national des sciences appliquées", "insa", "chimie", "ingénieur", "sciences po", "centrale"])
-    ]
+    if not st.session_state["multiselect_etabs"] and any(st.session_state.get(k, False) for k in checkbox_keys):
+        update_selection_from_checkboxes()
 
-    type_sante_targets = [
-        "Université de Poitiers", "Université Clermont Auvergne", "Université de Bretagne Occidentale", "Université de Brest",
-        "Université Paris-Est Créteil", "Université de Caen Normandie", "Université de Caen", "Université des Antilles",
-        "Université de Tours", "Université de Limoges", "Université de Montpellier", "Aix-Marseille Université",
-        "Université d'Angers", "Université de Reims", "Université de Reims Champagne-Ardenne", "Université de Picardie Jules Verne",
-        "Université d'Amiens", "Université Bourgogne Europe", "Université de Bourgogne", "Université de Dijon",
-        "Université de Strasbourg", "Université Marie et Louis Pasteur", "Université de Franche-Comté", "Université de Besançon",
-        "Université Jean Monnet", "Université Jean Monnet - Saint-Etienne", "Université Jean Monnet Saint-Étienne", "Université de Saint-Etienne",
-        "Nantes Université", "Université de Nantes", "Université de Rouen Normandie", "Université de Rouen", "Université de La Réunion",
-        "Université Sorbonne Paris Nord", "Université Paris-XIII", "Université Paris 13", "Université de Bordeaux", "Sorbonne Université",
-        "Université de Lille", "Université Côte d'Azur", "Université Grenoble Alpes", "Université de Lorraine"
-    ]
-    type_sante_existants = [
-        e for e in liste_etab 
-        if (e in type_sante_targets or any(t.lower() in e.lower() for t in ["poitiers", "clermont auvergne", "bretagne occidentale", "créteil", "caen normandie", "antilles", "tours", "limoges", "montpellier", "versailles", "aix-marseille", "angers", "reims", "picardie", "bourgogne", "strasbourg", "franche-comté", "jean monnet", "nantes", "rouen", "réunion", "paris nord", "bordeaux", "sorbonne université", "lille", "côte d'azur", "grenoble alpes", "lorraine"]))
-        and not any(ex in e.lower() for ex in ["paul-valéry", "chimie", "sciences po", "centrale", "technologie", "institut national des sciences appliquées", "insa", "normale supérieure", "ens", "école normale", "bibliothèque", "bnu", "comue", "observatoire", "supérieur", "géologie", "mines", "ponts", "aéronautique"])
-    ]
-
-    type_sans_sante_targets = [
-        "Université d'Orléans", "Centre universitaire de formation et de recherche de Mayotte", "CUFR de Mayotte",
-        "CY Cergy Paris Université", "Université de Cergy-Pontoise", "Université de Corse Pasquale Paoli", "Université de Corse",
-        "Université Savoie Mont Blanc", "Université de Chambéry", "Université d'Evry Paris-Saclay", "Université d'Evry-Val d'Essonne",
-        "Université Polytechnique Hauts-de-France", "Université polytechnique Hauts-de-France", "Université d'Artois",
-        "Le Mans Université", "Université du Mans", "Avignon Université", "Université d'Avignon", "Université de Haute-Alsace",
-        "Université de Haute Alsace", "Université de Mulhouse", "Université de Toulon", "Université de la Nouvelle-Calédonie",
-        "Université de la Polynésie Française", "Université du Littoral Côte d'Opale", "Université du Littoral",
-        "Université Bretagne Sud", "Université de Bretagne-Sud", "Université Le Havre Normandie", "Université du Havre",
-        "Université de Pau et des Pays de l'Adour", "Université de Pau", "La Rochelle Université", "Université de La Rochelle",
-        "Université de Perpignan Via Domitia", "Université de Perpignan", "Université Gustave Eiffel", "Nîmes université",
-        "Université de Nîmes", "Université Paris sciences et lettres", "Université Paris Sciences et Lettres", "Université PSL",
-        "Institut national universitaire Jean-François Champollion", "Institut National Universitaire Jean-François Champollion"
-    ]
-    type_sans_sante_existants = [
-        e for e in liste_etab 
-        if (e in type_sans_sante_targets or any(t.lower() in e.lower() for t in ["orléans", "mayotte", "cergy", "pasquale paoli", "savoie mont blanc", "chambéry", "evry", "évry", "polytechnique hauts-de-france", "valenciennes", "artois", "le mans université", "avignon", "haute-alsace", "toulon", "nouvelle-calédonie", "polynésie", "littoral côte d'opale", "bretagne sud", "le havre normandie", "pays de l'adour", "la rochelle", "via domitia", "gustave eiffel", "nîimes", "paris sciences et lettres", "psl", "champollion"]))
-        and not any(ex in e.lower() for ex in ["chimie", "sciences po", "centrale", "technologie", "institut national des sciences appliquées", "insa", "lorraine", "lille", "bordeaux", "normale supérieure", "ens", "école normale", "comue"])
-    ]
-
-    type_science_med_targets = [
-        "Université Claude Bernard - Lyon 1", "Université Lyon 1 - Claude Bernard", "Université Claude Bernard Lyon 1",
-        "Université Paris Cité", "Université Paris-Saclay", "Université de Rennes", "Université de Rennes 1", "Université Rennes-I",
-        "Université Toulouse III", "Université Toulouse III - Paul Sabatier", "Université de Toulouse", "Université Toulouse 3"
-    ]
-    type_science_med_existants = [
-        e for e in liste_etab 
-        if (e in type_science_med_targets or any(t.lower() in e.lower() for t in ["lyon 1", "lyon i", "paris cité", "paris-saclay", "rennes 1", "rennes-i", "toulouse iii", "paul sabatier"]))
-        and not any(ex in e.lower() for ex in ["rennes 2", "lyon 2", "lyon 3", "toulouse 1", "toulouse 2", "chimie", "sciences po", "centrale", "technologie", "institut national des sciences appliquées", "insa", "normale supérieure", "ens", "école normale", "comue"])
-    ]
-
-    type_droit_eco_targets = [
-        "Université Jean Moulin - Lyon 3", "Université Jean Moulin Lyon 3", "Université Lyon-III", "Université Lyon III",
-        "Université Paris 1 - Panthéon Sorbonne", "Université Paris-I", "Université Paris I", "Université Paris 1",
-        "Université Paris-Panthéon-Assas", "Université Panthéon-Assas", "Université Paris-II", "Université Paris II", "Université Paris 2",
-        "Université Toulouse Capitole", "Université Toulouse-I", "Université Toulouse I", "Université Toulouse 1 Capitole"
-    ]
-    type_droit_eco_existants = [
-        e for e in liste_etab 
-        if e in type_droit_eco_targets or any(t.lower() in e.lower() for t in ["jean moulin", "lyon 3", "panthéon sorbonne", "paris 1", "panthéon-assas", "paris-assas", "paris 2", "toulouse capitole", "toulouse 1"])
-        and not any(ex in e.lower() for ex in ["lyon 1", "lyon 2", "toulouse 2", "toulouse 3", "chimie", "sciences po", "centrale", "technologie", "institut national des sciences appliquées", "insa", "normale supérieure", "ens", "école normale", "comue"])
-    ]
-
-    type_lettres_targets = [
-        "Université Bordeaux Montaigne", "Université Bordeaux-III", "Université Bordeaux 3",
-        "Université Lumière - Lyon 2", "Université Lumière Lyon 2", "Université Lyon-II", "Université Lyon II",
-        "Université Paris 8", "Université Paris-VIII", "Université Paris VIII",
-        "Université Paris Nanterre", "Université Paris-X", "Université Paris 10",
-        "Université Rennes 2", "Université Rennes-II", "Université Rennes II",
-        "Université Sorbonne Nouvelle", "Université Paris-III", "Université Paris III",
-        "Université Toulouse - Jean Jaurès", "Université Toulouse II", "Université Toulouse-II",
-        "Université de Montpellier Paul-Valéry", "Université de Montpellier-Paul Valéry", "Université Montpellier-III", "Université Montpellier 3"
-    ]
-    type_lettres_existants = [
-        e for e in liste_etab 
-        if e in type_lettres_targets or any(t.lower() in e.lower() for t in ["bordeaux montaigne", "lumière - lyon 2", "paris 8", "vincennes", "nanterre", "paris 10", "rennes 2", "sorbonne nouvelle", "paris 3", "jean jaurès", "toulouse 2", "paul-valéry", "paul valéry", "montpellier 3"])
-        and not any(ex in e.lower() for ex in ["lyon 1", "lyon 3", "toulouse 1", "toulouse 3", "montpellier 1", "bordeaux 1", "chimie", "sciences po", "centrale", "technologie", "institut national des sciences appliquées", "insa", "normale supérieure", "ens", "école normale", "comue"])
-    ]
-
-    etabs_groupes = set()
+    # --- Checkboxes avec callbacks ---
     st.sidebar.subheader("🚀 Alliances d'universités")
-    if st.sidebar.checkbox("🎓 Alliance Udice"):
-        etabs_groupes.update(udice_existants)
-    if st.sidebar.checkbox("✨ Alliance L'Initiative"):
-        etabs_groupes.update(initiative_existants)
-    if st.sidebar.checkbox("🏫 Alliance Auref"):
-        etabs_groupes.update(auref_existants)
-    if st.sidebar.checkbox("🤝 ANVPCA"):
-        etabs_groupes.update(anvpca_existants)
+    st.sidebar.checkbox("🎓 Alliance Udice", key="cb_udice", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("✨ Alliance L'Initiative", key="cb_init", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("🏫 Alliance Auref", key="cb_auref", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("🤝 ANVPCA", key="cb_anvpca", on_change=update_selection_from_checkboxes)
         
     st.sidebar.subheader("🏛️ Groupes - Code de l'éducation")
-    if st.sidebar.checkbox("💎 Groupe Supérieur"):
-        etabs_groupes.update(groupe_sup_existants)
-    if st.sidebar.checkbox("🏢 Groupe I"):
-        etabs_groupes.update(groupe_1_existants)
-    if st.sidebar.checkbox("🏫 Groupe II"):
-        etabs_groupes.update(groupe_2_existants)
+    st.sidebar.checkbox("💎 Groupe Supérieur", key="cb_sup", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("🏢 Groupe I", key="cb_g1", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("🏫 Groupe II", key="cb_g2", on_change=update_selection_from_checkboxes)
 
     st.sidebar.subheader("🧬 Typologie des Établissements")
-    if st.sidebar.checkbox("🩺 Pluridisciplinaire avec santé"):
-        etabs_groupes.update(type_sante_existants)
-    if st.sidebar.checkbox("🍃 Pluridisciplinaire sans santé"):
-        etabs_groupes.update(type_sans_sante_existants)
-    if st.sidebar.checkbox("🔬 Scientifique et/ou médicale"):
-        etabs_groupes.update(type_science_med_existants)
-    if st.sidebar.checkbox("⚖️ Tertiaire - Droit et économie"):
-        etabs_groupes.update(type_droit_eco_existants)
-    if st.sidebar.checkbox("📚 Tertiaire - Lettres et SHS"):
-        etabs_groupes.update(type_lettres_existants)
+    st.sidebar.checkbox("🩺 Pluridisciplinaire avec santé", key="cb_sante", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("🍃 Pluridisciplinaire sans santé", key="cb_sans", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("🔬 Scientifique et/ou médicale", key="cb_sci", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("⚖️ Tertiaire - Droit et économie", key="cb_droit", on_change=update_selection_from_checkboxes)
+    st.sidebar.checkbox("📚 Tertiaire - Lettres et SHS", key="cb_lettres", on_change=update_selection_from_checkboxes)
 
     st.sidebar.markdown("---")
-    liste_pre_selectionnee = sorted(list(etabs_groupes))
-    etabs_selectionnes = st.sidebar.multiselect("Sélection manuelle / ajustement :", options=liste_etab, default=liste_pre_selectionnee)
     
-    etab_surbrillance = st.sidebar.selectbox(
-        "⭐ Mettre en surbrillance (trait épais) :",
-        options=["Aucune"] + etabs_selectionnes,
-        index=0
+    # Multiselect lié directement à la clé de session
+    etabs_selectionnes = st.sidebar.multiselect(
+        "Sélection manuelle / ajustement :", 
+        options=liste_etab, 
+        key="multiselect_etabs"
     )
+    
+    # --- Mise en évidence mémorisée et rétablie automatiquement ---
+    valeur_stockee = config.get("etab_mis_en_evidence", "Aucune")
+    
+    options_surbrillance = ["Aucune"] + etabs_selectionnes
+    if valeur_stockee != "Aucune" and valeur_stockee not in options_surbrillance:
+        options_surbrillance.append(valeur_stockee)
+        
+    if valeur_stockee in options_surbrillance:
+        index_surbrillance = options_surbrillance.index(valeur_stockee)
+    else:
+        index_surbrillance = 0
+
+    etab_surbrillance = st.sidebar.selectbox(
+        "Mettre en évidence l'établissement suivant : ",
+        options=options_surbrillance,
+        index=index_surbrillance,
+        key="select_surbrillance"
+    )
+
+    if etab_surbrillance != config.get("etab_mis_en_evidence"):
+        config["etab_mis_en_evidence"] = etab_surbrillance
+        save_config(config)
     
     st.sidebar.markdown("---")
     st.sidebar.subheader("📅 Période d'analyse")
     min_annee, max_annee = int(df[col_annee].min()), int(df[col_annee].max())
-    intervalle_annees = st.sidebar.slider("Sélectionner l'intervalle d'années :", min_value=min_annee, max_value=max_annee, value=(min_annee, max_annee), step=1)
+    
+    periode_stockee = config.get("periode_analyse")
+    if periode_stockee and isinstance(periode_stockee, list) and len(periode_stockee) == 2:
+        val_debut = max(min_annee, min(max_annee, periode_stockee[0]))
+        val_fin = max(min_annee, min(max_annee, periode_stockee[1]))
+        default_periode = (val_debut, val_fin)
+    else:
+        default_periode = (min_annee, max_annee)
+
+    intervalle_annees = st.sidebar.slider(
+        "Sélectionner l'intervalle d'années :", 
+        min_value=min_annee, 
+        max_value=max_annee, 
+        value=default_periode, 
+        step=1,
+        key="slider_periode"
+    )
     annee_debut, annee_fin = intervalle_annees
+
+    if [annee_debut, annee_fin] != config.get("periode_analyse"):
+        config["periode_analyse"] = [annee_debut, annee_fin]
+        save_config(config)
 
     liste_annees_filtrees = sorted([a for a in df[col_annee].unique() if annee_debut <= a <= annee_fin], reverse=True)
     options_selectbox = [str(a) for a in liste_annees_filtrees]
-    if not options_selectbox: options_selectbox = [str(a) for a in sorted(df[col_annee].unique(), reverse=True)]
+    if not options_selectbox: 
+        options_selectbox = [str(a) for a in sorted(df[col_annee].unique(), reverse=True)]
     annee_selectionnee = st.sidebar.selectbox("Exercice cible pour les comparatifs bas :", options=options_selectbox, index=0 if options_selectbox else None)
-
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("⚙️ Options du graphique global")
-    nb_top = st.sidebar.slider("Taille du Top National :", min_value=5, max_value=100, value=15, step=5)
 
     exclusions = [col_annee, col_etab, "uai_identifiant", "code_de_la_commune", "code_de_l_academie", "code_de_la_region", "rce", "vague", "commune", "academie", "region", "etablissement_id_paysage", "source"]
     colonnes_numeriques = df.select_dtypes(include=['number']).columns.tolist()
     indicateurs_presents = [c for c in colonnes_numeriques if c not in exclusions]
-    labels_propres = {c: c.replace('_', ' ').capitalize() for c in indicateurs_presents}
     
+    labels_propres = {c: ' '.join([w.capitalize() for w in c.split('_')]) for c in indicateurs_presents}
+    
+    st.sidebar.markdown("---")
+    st.sidebar.subheader("⚙️ Options du graphique global")
+    
+    nb_top = st.sidebar.slider(
+        "Taille du Top National :", 
+        min_value=5, 
+        max_value=100, 
+        value=config.get("nb_top", 15), 
+        step=5,
+        key="slider_nb_top"
+    )
+    if nb_top != config.get("nb_top"):
+        config["nb_top"] = nb_top
+        save_config(config)
+
+    top_univ_seulement = st.sidebar.checkbox(
+        "Ne comparer qu'aux autres universités", 
+        value=config.get("top_univ_seulement", True),
+        key="cb_top_univ"
+    )
+    if top_univ_seulement != config.get("top_univ_seulement"):
+        config["top_univ_seulement"] = top_univ_seulement
+        save_config(config)
+
+    st.sidebar.markdown("#### 📐 Échelle axe Y (Évolution)")
+    activer_echelle_perso = st.sidebar.checkbox("Ajuster l'échelle verticale (Min/Max)", value=False)
+    
+    y_min_val, y_max_val = None, None
+    if activer_echelle_perso and indicateurs_presents:
+        valeurs_possibles = df[indicateurs_presents].values.flatten()
+        valeurs_possibles = valeurs_possibles[~pd.isna(valeurs_possibles)]
+        if len(valeurs_possibles) > 0:
+            borne_min_abs = float(valeurs_possibles.min())
+            borne_max_abs = float(valeurs_possibles.max())
+            marge = (borne_max_abs - borne_min_abs) * 0.1 if borne_max_abs != borne_min_abs else 1000
+            
+            slider_min = borne_min_abs - marge
+            slider_max = borne_max_abs + marge
+            
+            y_min_val = st.sidebar.number_input("Valeur minimum axe Y :", value=slider_min, step=marge/10)
+            y_max_val = st.sidebar.number_input("Valeur maximum axe Y :", value=slider_max, step=marge/10)
+
     if indicateurs_presents:
         st.subheader("📊 Sélection des indicateurs de performance")
         indicateur_par_defaut = "resultat_net_comptable"
-        valeurs_par_defaut = [indicateur_par_defaut] if indicateur_par_defaut in indicateurs_presents else [indicateurs_presents]
+        valeurs_par_defaut = [indicateur_par_defaut] if indicateur_par_defaut in indicateurs_presents else [indicateurs_presents[0]]
+        
         indicateurs_choisis = st.multiselect("Sélectionnez UN ou DEUX indicateurs financiers à croiser :", options=indicateurs_presents, default=valeurs_par_defaut, format_func=lambda x: labels_propres[x])
         
         if not indicateurs_choisis:
@@ -377,6 +385,9 @@ if not df.empty:
                 else:
                     fig_line = px.line(df_melted, x=col_annee, y="Montant", color=col_etab, line_dash="Indicateur", title="Comparatif historique croisé", markers=True)
                 
+                if activer_echelle_perso and y_min_val is not None and y_max_val is not None:
+                    fig_line.update_yaxes(range=[y_min_val, y_max_val])
+
                 if etab_surbrillance != "Aucune":
                     fig_line.for_each_trace(
                         lambda t: t.update(
@@ -391,7 +402,6 @@ if not df.empty:
             else:
                 st.info("💡 Sélectionnez des établissements à gauche pour tracer les courbes.")
 
-                    
             st.write("---")
             if annee_selectionnee:
                 st.write(f"## 🏛️ Analyses Comparatives (Année {annee_selectionnee})")
@@ -406,56 +416,88 @@ if not df.empty:
                         df_sel_melted["Indicateur"] = df_sel_melted["Indicateur"].map(labels_propres)
                         if not df_sel_melted.empty:
                             fig_bar_sel = px.bar(df_sel_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title="Structure interne du groupe")
-                            fig_bar_sel.update_layout(yaxis={'categoryorder':'total ascending'}, height=300 + (len(df_selection_clean) * 25))
                             
-                            if etab_surbrillance != "Aucune":
-                                fig_bar_sel.for_each_trace(
-                                    lambda t: t.update(
-                                        marker_color=["#E63946" if y == etab_surbrillance else t.marker.color for y in t.y]
-                                    )
-                                )
-                                
+                            hauteur_sel = min(800, 300 + (len(df_selection_clean) * 25))
+                            fig_bar_sel.update_layout(yaxis={'categoryorder':'total ascending'}, height=hauteur_sel)
+                            
+                            if etab_surbrillance != "Aucune" and etab_surbrillance in df_sel_melted[col_etab].values:
+                                for trace in fig_bar_sel.data:
+                                    colors = ["#E63946" if y == etab_surbrillance else trace.marker.color for y in trace.y]
+                                    trace.marker.color = colors
+
                             st.plotly_chart(fig_bar_sel, use_container_width=True)
-                        else: st.warning("Aucune donnée disponible.")
-                    else: st.info("💡 Sélectionnez des établissements.")
+                        else: 
+                            st.warning("Aucune donnée disponible.")
+                    else: 
+                        st.info("💡 Sélectionnez des établissements.")
                 
                 with graphe_col2:
                     st.write("### 🌐 Contexte National Global")
-                    df_global_clean = df_annee_base.dropna(subset=indicateurs_choisis)
+                    df_annee_base_clean = df_annee_base.dropna(subset=indicateurs_choisis)
+                    
+                    if top_univ_seulement:
+                        etabs_config = set()
+                        for cat in ["alliances", "groupes", "typologies"]:
+                            for sous_liste in config.get(cat, {}).values():
+                                etabs_config.update(sous_liste)
+                        
+                        df_global_clean = df_annee_base_clean[df_annee_base_clean[col_etab].isin(etabs_config)]
+                    else:
+                        df_global_clean = df_annee_base_clean
+
                     if not df_global_clean.empty:
                         top_df = df_global_clean.nlargest(nb_top, indicateurs_choisis)
                         df_glob_melted = top_df.melt(id_vars=[col_etab], value_vars=indicateurs_choisis, var_name="Indicateur", value_name="Montant").dropna()
                         df_glob_melted["Indicateur"] = df_glob_melted["Indicateur"].map(labels_propres)
                         if not df_glob_melted.empty:
-                            fig_bar_glob = px.bar(df_glob_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title=f"Top National")
-                            fig_bar_glob.update_layout(yaxis={'categoryorder':'total ascending'}, height=300 + (nb_top * 20))
+                            fig_bar_glob = px.bar(df_glob_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title="Top National")
                             
-                            if etab_surbrillance != "Aucune":
-                                fig_bar_glob.for_each_trace(
-                                    lambda t: t.update(
-                                        marker_color=["#E63946" if y == etab_surbrillance else t.marker.color for y in t.y]
-                                    )
-                                )
-                                
+                            hauteur_glob = min(800, 300 + (nb_top * 20))
+                            fig_bar_glob.update_layout(yaxis={'categoryorder':'total ascending'}, height=hauteur_glob)
+                            
+                            if etab_surbrillance != "Aucune" and etab_surbrillance in df_glob_melted[col_etab].values:
+                                for trace in fig_bar_glob.data:
+                                    colors = ["#E63946" if y == etab_surbrillance else trace.marker.color for y in trace.y]
+                                    trace.marker.color = colors
+                                    
                             st.plotly_chart(fig_bar_glob, use_container_width=True)
-                        else: st.warning("Aucune donnée disponible.")
-                    else: st.warning("Aucune donnée disponible pour cette année.")
-            else: st.info("💡 Veuillez charger un fichier de données.")
+                        else: 
+                            st.warning("Aucune donnée disponible.")
+                    else: 
+                        st.warning("Aucune donnée disponible pour cette année.")
+            else: 
+                st.info("💡 Veuillez charger un fichier de données.")
                     
             st.write("---")
             df_table = df[(df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)].copy()
-            if etabs_selectionnes: df_table = df_table[df_table[col_etab].isin(etabs_selectionnes)]
+            if etabs_selectionnes: 
+                df_table = df_table[df_table[col_etab].isin(etabs_selectionnes)]
             
             try:
                 buffer = io.BytesIO()
                 with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
                     df_table.to_excel(writer, index=False, sheet_name='Données Filtrées')
                 buffer.seek(0)
-                st.download_button(label="📥 Télécharger la sélection actuelle au format Excel", data=buffer, file_name="indicateurs_financiers_filtres.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            except ImportError: st.warning("⚠️ Installation requise de openpyxl.")
+                st.download_button(
+                    label="📥 Télécharger la sélection actuelle au format Excel", 
+                    data=buffer, 
+                    file_name="indicateurs_financiers_filtres.xlsx", 
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                )
+            except ImportError:
+                st.warning("⚠️ Module openpyxl manquant pour Excel. Téléchargement CSV disponible ci-dessous :")
+                csv_data = df_table.to_csv(index=False).encode('utf-8')
+                st.download_button(
+                    label="📥 Télécharger au format CSV",
+                    data=csv_data,
+                    file_name="indicateurs_financiers_filtres.csv",
+                    mime="text/csv"
+                )
                 
             with st.expander("👀 Explorer la table brute des données"):
                 df_table[col_annee] = df_table[col_annee].astype(str)
                 st.dataframe(df_table)
-    else: st.warning("Aucun indicateur trouvé.")
-else: st.error("Le fichier de données est vide ou introuvable.")
+    else: 
+        st.warning("Aucun indicateur trouvé.")
+else: 
+    st.error("Le fichier de données est vide ou introuvable.")

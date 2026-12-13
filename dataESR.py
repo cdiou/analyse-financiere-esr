@@ -18,39 +18,36 @@ def save_config(cfg):
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
 
+def ensure_config_defaults(data):
+    if "checkboxes" not in data:
+        data["checkboxes"] = {}
+    if "nb_top" not in data:
+        data["nb_top"] = 15
+    if "top_univ_seulement" not in data:
+        data["top_univ_seulement"] = True
+    if "orientation_barres" not in data:
+        data["orientation_barres"] = "Horizontale"
+    return data
+
 def load_config():
-    # 1. Essayer de charger le fichier de configuration persistant
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                if "checkboxes" not in data:
-                    data["checkboxes"] = {}
-                if "nb_top" not in data:
-                    data["nb_top"] = 15
-                if "top_univ_seulement" not in data:
-                    data["top_univ_seulement"] = True
-                return data
+                return ensure_config_defaults(data)
         except Exception as e:
             st.sidebar.error(f"Erreur de lecture de {CONFIG_FILE} : {e}")
 
-    # 2. Sinon, charger le fichier initial d'initialisation
     if os.path.exists(INIT_CONFIG_FILE):
         try:
             with open(INIT_CONFIG_FILE, "r", encoding="utf-8") as f:
                 init_data = json.load(f)
-            if "checkboxes" not in init_data:
-                init_data["checkboxes"] = {}
-            if "nb_top" not in init_data:
-                init_data["nb_top"] = 15
-            if "top_univ_seulement" not in init_data:
-                init_data["top_univ_seulement"] = True
+            init_data = ensure_config_defaults(init_data)
             save_config(init_data)
             return init_data
         except Exception as e:
             st.sidebar.error(f"Erreur de lecture de {INIT_CONFIG_FILE} : {e}")
 
-    # 3. Secours ultime si aucun fichier n'est trouvé
     fallback = {
         "alliances": {"udice": [], "initiative": [], "auref": [], "anvpca": []},
         "groupes": {"superieur": [], "groupe_1": [], "groupe_2": []},
@@ -59,7 +56,8 @@ def load_config():
         "periode_analyse": None,
         "checkboxes": {},
         "nb_top": 15,
-        "top_univ_seulement": True
+        "top_univ_seulement": True,
+        "orientation_barres": "Horizontale"
     }
     save_config(fallback)
     return fallback
@@ -98,7 +96,7 @@ else:
 
 # --- Barre latérale : Upload ---
 st.sidebar.header("🔄 Mise à jour du fichier")
-url_ministere = "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-operateurs-indicateurs-financiers/exports/json/?lang=fr&timezone=Europe%2FBerlin"
+url_ministere = "https://enseignementsup-recherche.gouv.fr"
 st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_ministere)
 fichier_uploade = st.sidebar.file_uploader("2. Glissez le fichier JSON reçu ici :", type=["json"])
 
@@ -130,18 +128,12 @@ if not df.empty:
     with st.sidebar.expander("🛠️ Gérer les listes d'établissements", expanded=False):
         st.caption("Modifiez les listes ci-dessous. Les changements seront mémorisés d'une session à l'autre.")
         
-        # --- Bouton de réinitialisation ---
         if st.button("🔄 Recharger la liste d'établissements par défaut", type="secondary"):
             if os.path.exists(INIT_CONFIG_FILE):
                 try:
                     with open(INIT_CONFIG_FILE, "r", encoding="utf-8") as f:
                         init_data = json.load(f)
-                    if "checkboxes" not in init_data:
-                        init_data["checkboxes"] = {}
-                    if "nb_top" not in init_data:
-                        init_data["nb_top"] = 15
-                    if "top_univ_seulement" not in init_data:
-                        init_data["top_univ_seulement"] = True
+                    init_data = ensure_config_defaults(init_data)
                     save_config(init_data)
                     config = init_data
                     st.success("Listes par défaut rechargées !")
@@ -179,7 +171,6 @@ if not df.empty:
             st.success("Listes mises à jour et sauvegardées !")
             st.rerun()
 
-    # --- Initialisation propre de l'état ---
     if "multiselect_etabs" not in st.session_state:
         st.session_state["multiselect_etabs"] = []
 
@@ -194,7 +185,6 @@ if not df.empty:
         if k not in st.session_state:
             st.session_state[k] = saved_cb.get(k, False)
 
-    # --- Fonction de mise à jour automatique via callback ---
     def update_selection_from_checkboxes():
         mapping = {
             "cb_udice": config["alliances"].get("udice", []),
@@ -229,7 +219,6 @@ if not df.empty:
     if not st.session_state["multiselect_etabs"] and any(st.session_state.get(k, False) for k in checkbox_keys):
         update_selection_from_checkboxes()
 
-    # --- Checkboxes avec callbacks ---
     st.sidebar.subheader("🚀 Alliances d'universités")
     st.sidebar.checkbox("🎓 Alliance Udice", key="cb_udice", on_change=update_selection_from_checkboxes)
     st.sidebar.checkbox("✨ Alliance L'Initiative", key="cb_init", on_change=update_selection_from_checkboxes)
@@ -250,24 +239,18 @@ if not df.empty:
 
     st.sidebar.markdown("---")
     
-    # Multiselect lié directement à la clé de session
     etabs_selectionnes = st.sidebar.multiselect(
         "Sélection manuelle / ajustement :", 
         options=liste_etab, 
         key="multiselect_etabs"
     )
     
-    # --- Mise en évidence mémorisée et rétablie automatiquement ---
     valeur_stockee = config.get("etab_mis_en_evidence", "Aucune")
-    
     options_surbrillance = ["Aucune"] + etabs_selectionnes
     if valeur_stockee != "Aucune" and valeur_stockee not in options_surbrillance:
         options_surbrillance.append(valeur_stockee)
         
-    if valeur_stockee in options_surbrillance:
-        index_surbrillance = options_surbrillance.index(valeur_stockee)
-    else:
-        index_surbrillance = 0
+    index_surbrillance = options_surbrillance.index(valeur_stockee) if valeur_stockee in options_surbrillance else 0
 
     etab_surbrillance = st.sidebar.selectbox(
         "Mettre en évidence l'établissement suivant : ",
@@ -319,8 +302,19 @@ if not df.empty:
     labels_propres = {c: ' '.join([w.capitalize() for w in c.split('_')]) for c in indicateurs_presents}
     
     st.sidebar.markdown("---")
-    st.sidebar.subheader("⚙️ Options du graphique global")
-    
+    st.sidebar.subheader("⚙️ Options des graphiques comparatifs")
+
+    orientation_choix = st.sidebar.radio(
+        "Orientation des barres :",
+        options=["Horizontale", "Verticale"],
+        index=0 if config.get("orientation_barres", "Horizontale") == "Horizontale" else 1,
+        horizontal=True,
+        key="radio_orientation"
+    )
+    if orientation_choix != config.get("orientation_barres"):
+        config["orientation_barres"] = orientation_choix
+        save_config(config)
+
     nb_top = st.sidebar.slider(
         "Taille du Top National :", 
         min_value=5, 
@@ -405,26 +399,33 @@ if not df.empty:
             st.write("---")
             if annee_selectionnee:
                 st.write(f"## 🏛️ Analyses comparatives (année {annee_selectionnee})")
-                graphe_col1, graphe_col2 = st.columns(2)
-                df_annee_base = df[df[col_annee] == int(annee_selectionnee)].copy()
                 
-                # Conversion numérique explicite pour sécuriser le tri
+                est_horizontal = (orientation_choix == "Horizontale")
+                if est_horizontal:
+                    graphe_col1, graphe_col2 = st.columns(2)
+                else:
+                    graphe_col1 = st.container()
+                    graphe_col2 = st.container()
+
+                df_annee_base = df[df[col_annee] == int(annee_selectionnee)].copy()
                 for ind in indicateurs_choisis:
                     df_annee_base[ind] = pd.to_numeric(df_annee_base[ind], errors='coerce')
                 
+                # --- GRAPHIQUE 1 : ZOOM SELECTION ---
                 with graphe_col1:
                     st.write("### 🎯 Zoom sur votre sélection")
                     if etabs_selectionnes:
                         df_selection_clean = df_annee_base[df_annee_base[col_etab].isin(etabs_selectionnes)].copy()
-                        
                         premier_ind = indicateurs_choisis[0]
                         
-                        # 1. Sécuriser l'unicité par établissement (au cas où) et trier du plus petit au plus grand
-                        # Dans un graphique horizontal Plotly, le 1er élément est en bas et le dernier est en haut
                         df_selection_clean = (
                             df_selection_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
                             .mean()
-                            .sort_values(by=premier_ind, ascending=True, na_position="first")
+                            .sort_values(
+                                by=premier_ind, 
+                                ascending=est_horizontal, 
+                                na_position="first" if est_horizontal else "last"
+                            )
                         )
                         ordre_etabs = df_selection_clean[col_etab].tolist()
                         
@@ -439,26 +440,25 @@ if not df.empty:
                         if not df_sel_melted.empty:
                             fig_bar_sel = px.bar(
                                 df_sel_melted, 
-                                x="Montant", 
-                                y=col_etab, 
+                                x="Montant" if est_horizontal else col_etab, 
+                                y=col_etab if est_horizontal else "Montant", 
                                 color="Indicateur", 
                                 barmode="group", 
-                                orientation='h', 
+                                orientation='h' if est_horizontal else 'v', 
                                 title="Structure interne du groupe"
                             )
                             
-                            # 2. Forcer l'ordre exact sur l'axe Y
-                            fig_bar_sel.update_yaxes(
-                                categoryorder="array", 
-                                categoryarray=ordre_etabs
-                            )
-                            
-                            hauteur_sel = min(800, 300 + (len(df_selection_clean) * 25))
-                            fig_bar_sel.update_layout(height=hauteur_sel)
+                            if est_horizontal:
+                                fig_bar_sel.update_yaxes(categoryorder="array", categoryarray=ordre_etabs)
+                                fig_bar_sel.update_layout(height=min(800, 300 + (len(df_selection_clean) * 25)))
+                            else:
+                                fig_bar_sel.update_xaxes(categoryorder="array", categoryarray=ordre_etabs, tickangle=-45)
+                                fig_bar_sel.update_layout(height=550)
                             
                             if etab_surbrillance != "Aucune" and etab_surbrillance in df_sel_melted[col_etab].values:
                                 for trace in fig_bar_sel.data:
-                                    colors = ["#E63946" if y == etab_surbrillance else trace.marker.color for y in trace.y]
+                                    coords_etab = trace.y if est_horizontal else trace.x
+                                    colors = ["#E63946" if val == etab_surbrillance else trace.marker.color for val in coords_etab]
                                     trace.marker.color = colors
 
                             st.plotly_chart(fig_bar_sel, use_container_width=True)
@@ -467,6 +467,7 @@ if not df.empty:
                     else: 
                         st.info("💡 Sélectionnez des établissements.")
                 
+                # --- GRAPHIQUE 2 : CONTEXTE NATIONAL ---
                 with graphe_col2:
                     st.write("### 🌐 Contexte national global")
                     df_annee_base_clean = df_annee_base.dropna(subset=indicateurs_choisis).copy()
@@ -476,7 +477,6 @@ if not df.empty:
                         for cat in ["alliances", "groupes", "typologies"]:
                             for sous_liste in config.get(cat, {}).values():
                                 etabs_config.update(sous_liste)
-                        
                         df_global_clean = df_annee_base_clean[df_annee_base_clean[col_etab].isin(etabs_config)]
                     else:
                         df_global_clean = df_annee_base_clean
@@ -484,13 +484,12 @@ if not df.empty:
                     if not df_global_clean.empty:
                         premier_ind = indicateurs_choisis[0]
                         
-                        # 1. Dédupliquer, prendre les N plus grands, puis inverser pour l'affichage (du plus petit au plus grand)
                         top_df = (
                             df_global_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
                             .mean()
                             .sort_values(by=premier_ind, ascending=False)
                             .head(nb_top)
-                            .sort_values(by=premier_ind, ascending=True)
+                            .sort_values(by=premier_ind, ascending=est_horizontal)
                         )
                         ordre_etabs_glob = top_df[col_etab].tolist()
                         
@@ -505,26 +504,25 @@ if not df.empty:
                         if not df_glob_melted.empty:
                             fig_bar_glob = px.bar(
                                 df_glob_melted, 
-                                x="Montant", 
-                                y=col_etab, 
+                                x="Montant" if est_horizontal else col_etab, 
+                                y=col_etab if est_horizontal else "Montant", 
                                 color="Indicateur", 
                                 barmode="group", 
-                                orientation='h', 
+                                orientation='h' if est_horizontal else 'v', 
                                 title="Top National"
                             )
                             
-                            # 2. Forcer l'ordre exact sur l'axe Y
-                            fig_bar_glob.update_yaxes(
-                                categoryorder="array", 
-                                categoryarray=ordre_etabs_glob
-                            )
-                            
-                            hauteur_glob = min(800, 300 + (nb_top * 20))
-                            fig_bar_glob.update_layout(height=hauteur_glob)
+                            if est_horizontal:
+                                fig_bar_glob.update_yaxes(categoryorder="array", categoryarray=ordre_etabs_glob)
+                                fig_bar_glob.update_layout(height=min(800, 300 + (nb_top * 20)))
+                            else:
+                                fig_bar_glob.update_xaxes(categoryorder="array", categoryarray=ordre_etabs_glob, tickangle=-45)
+                                fig_bar_glob.update_layout(height=550)
                             
                             if etab_surbrillance != "Aucune" and etab_surbrillance in df_glob_melted[col_etab].values:
                                 for trace in fig_bar_glob.data:
-                                    colors = ["#E63946" if y == etab_surbrillance else trace.marker.color for y in trace.y]
+                                    coords_etab = trace.y if est_horizontal else trace.x
+                                    colors = ["#E63946" if val == etab_surbrillance else trace.marker.color for val in coords_etab]
                                     trace.marker.color = colors
                                     
                             st.plotly_chart(fig_bar_glob, use_container_width=True)

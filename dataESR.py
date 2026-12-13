@@ -373,7 +373,7 @@ if not df.empty:
             st.error("❌ Limitez votre sélection à deux indicateurs maximum.")
         else:
             st.write("---")
-            st.write(f"## ⏱️ Évolution Historique Multilatérale ({annee_debut} - {annee_fin})")
+            st.write(f"## ⏱️ Évolution historique multilatérale ({annee_debut} - {annee_fin})")
             if etabs_selectionnes:
                 df_evt = df[(df[col_etab].isin(etabs_selectionnes)) & (df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)].sort_values(by=[col_etab, col_annee])
                 df_evt[col_annee] = df_evt[col_annee].astype(str)

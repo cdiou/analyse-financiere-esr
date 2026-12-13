@@ -1,3 +1,7 @@
+##########################################################################################
+# BLOC 1
+##########################################################################################
+
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -27,6 +31,8 @@ def ensure_config_defaults(data):
         data["top_univ_seulement"] = True
     if "orientation_barres" not in data:
         data["orientation_barres"] = "Horizontale"
+    if "afficher_valeurs" not in data:
+        data["afficher_valeurs"] = False
     return data
 
 def load_config():
@@ -57,7 +63,8 @@ def load_config():
         "checkboxes": {},
         "nb_top": 15,
         "top_univ_seulement": True,
-        "orientation_barres": "Horizontale"
+        "orientation_barres": "Horizontale",
+        "afficher_valeurs": False
     }
     save_config(fallback)
     return fallback
@@ -112,6 +119,10 @@ if fichier_uploade is not None:
         st.sidebar.error(f"Fichier JSON invalide : {e}")
 
 st.sidebar.markdown("---")
+
+##########################################################################################
+# BLOC 2
+##########################################################################################
 
 if not df.empty:
     col_etab = "etablissement_lib"
@@ -295,77 +306,106 @@ if not df.empty:
         options_selectbox = [str(a) for a in sorted(df[col_annee].unique(), reverse=True)]
     annee_selectionnee = st.sidebar.selectbox("Exercice cible pour les comparatifs bas :", options=options_selectbox, index=0 if options_selectbox else None)
 
+##########################################################################################
+# BLOC 3
+##########################################################################################
+
     exclusions = [col_annee, col_etab, "uai_identifiant", "code_de_la_commune", "code_de_l_academie", "code_de_la_region", "rce", "vague", "commune", "academie", "region", "etablissement_id_paysage", "source"]
     colonnes_numeriques = df.select_dtypes(include=['number']).columns.tolist()
     indicateurs_presents = [c for c in colonnes_numeriques if c not in exclusions]
     
     labels_propres = {c: ' '.join([w.capitalize() for w in c.split('_')]) for c in indicateurs_presents}
-    
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("⚙️ Options des graphiques comparatifs")
-
-    orientation_choix = st.sidebar.radio(
-        "Orientation des barres :",
-        options=["Horizontale", "Verticale"],
-        index=0 if config.get("orientation_barres", "Horizontale") == "Horizontale" else 1,
-        horizontal=True,
-        key="radio_orientation"
-    )
-    if orientation_choix != config.get("orientation_barres"):
-        config["orientation_barres"] = orientation_choix
-        save_config(config)
-
-    nb_top = st.sidebar.slider(
-        "Taille du Top National :", 
-        min_value=5, 
-        max_value=100, 
-        value=config.get("nb_top", 15), 
-        step=5,
-        key="slider_nb_top"
-    )
-    if nb_top != config.get("nb_top"):
-        config["nb_top"] = nb_top
-        save_config(config)
-
-    top_univ_seulement = st.sidebar.checkbox(
-        "Ne comparer qu'aux universités", 
-        value=config.get("top_univ_seulement", True),
-        key="cb_top_univ"
-    )
-    if top_univ_seulement != config.get("top_univ_seulement"):
-        config["top_univ_seulement"] = top_univ_seulement
-        save_config(config)
-
-    st.sidebar.markdown("#### 📐 Échelle axe Y (Évolution)")
-    activer_echelle_perso = st.sidebar.checkbox("Ajuster l'échelle verticale (Min/Max)", value=False)
-    
-    y_min_val, y_max_val = None, None
-    if activer_echelle_perso and indicateurs_presents:
-        valeurs_possibles = df[indicateurs_presents].values.flatten()
-        valeurs_possibles = valeurs_possibles[~pd.isna(valeurs_possibles)]
-        if len(valeurs_possibles) > 0:
-            borne_min_abs = float(valeurs_possibles.min())
-            borne_max_abs = float(valeurs_possibles.max())
-            marge = (borne_max_abs - borne_min_abs) * 0.1 if borne_max_abs != borne_min_abs else 1000
-            
-            slider_min = borne_min_abs - marge
-            slider_max = borne_max_abs + marge
-            
-            y_min_val = st.sidebar.number_input("Valeur minimum axe Y :", value=slider_min, step=marge/10)
-            y_max_val = st.sidebar.number_input("Valeur maximum axe Y :", value=slider_max, step=marge/10)
 
     if indicateurs_presents:
         st.subheader("📊 Sélection des indicateurs de performance")
         indicateur_par_defaut = "resultat_net_comptable"
         valeurs_par_defaut = [indicateur_par_defaut] if indicateur_par_defaut in indicateurs_presents else [indicateurs_presents[0]]
         
-        indicateurs_choisis = st.multiselect("Sélectionnez UN ou DEUX indicateurs financiers à croiser :", options=indicateurs_presents, default=valeurs_par_defaut, format_func=lambda x: labels_propres[x])
+        indicateurs_choisis = st.multiselect(
+            "Sélectionnez UN ou DEUX indicateurs financiers à croiser :", 
+            options=indicateurs_presents, 
+            default=valeurs_par_defaut, 
+            format_func=lambda x: labels_propres[x]
+        )
         
         if not indicateurs_choisis:
             st.warning("⚠️ Veuillez sélectionner au moins un indicateur financier pour afficher les graphiques.")
         elif len(indicateurs_choisis) > 2:
             st.error("❌ Limitez votre sélection à deux indicateurs maximum.")
         else:
+            # --- Options de la barre latérale ---
+            st.sidebar.markdown("---")
+            st.sidebar.subheader("⚙️ Options des graphiques comparatifs")
+
+            orientation_choix = st.sidebar.radio(
+                "Orientation des barres :",
+                options=["Horizontale", "Verticale"],
+                index=0 if config.get("orientation_barres", "Horizontale") == "Horizontale" else 1,
+                horizontal=True,
+                key="radio_orientation"
+            )
+            if orientation_choix != config.get("orientation_barres"):
+                config["orientation_barres"] = orientation_choix
+                save_config(config)
+
+            afficher_valeurs = st.sidebar.checkbox(
+                "Afficher les valeurs sur les barres",
+                value=config.get("afficher_valeurs", False),
+                key="cb_afficher_valeurs"
+            )
+            if afficher_valeurs != config.get("afficher_valeurs"):
+                config["afficher_valeurs"] = afficher_valeurs
+                save_config(config)
+
+            nb_top = st.sidebar.slider(
+                "Taille du Top National :", 
+                min_value=5, 
+                max_value=100, 
+                value=config.get("nb_top", 15), 
+                step=5,
+                key="slider_nb_top"
+            )
+            if nb_top != config.get("nb_top"):
+                config["nb_top"] = nb_top
+                save_config(config)
+
+            top_univ_seulement = st.sidebar.checkbox(
+                "Ne comparer qu'aux universités", 
+                value=config.get("top_univ_seulement", True),
+                key="cb_top_univ"
+            )
+            if top_univ_seulement != config.get("top_univ_seulement"):
+                config["top_univ_seulement"] = top_univ_seulement
+                save_config(config)
+
+            # --- Échelle axe Y (Évolution historique) ---
+            st.sidebar.markdown("#### 📐 Échelle axe Y (Évolution)")
+            activer_echelle_perso = st.sidebar.checkbox("Ajuster l'échelle (Évolution)", value=False, key="cb_echelle_evt")
+            
+            y_min_val, y_max_val = None, None
+            if activer_echelle_perso:
+                df_echantillon_evt = df[
+                    (df[col_etab].isin(etabs_selectionnes)) & 
+                    (df[col_annee] >= annee_debut) & 
+                    (df[col_annee] <= annee_fin)
+                ] if etabs_selectionnes else df[(df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)]
+                
+                vals_evt = df_echantillon_evt[indicateurs_choisis].values.flatten()
+                vals_evt = vals_evt[~pd.isna(vals_evt)]
+                if len(vals_evt) > 0:
+                    def_min_evt = float(vals_evt.min())
+                    def_max_evt = float(vals_evt.max())
+                    pas_evt = (def_max_evt - def_min_evt) / 20 if def_max_evt != def_min_evt else 100.0
+                    
+                    y_min_val = st.sidebar.number_input("Min axe Y (Évolution) :", value=def_min_evt, step=pas_evt, key="num_min_evt")
+                    y_max_val = st.sidebar.number_input("Max axe Y (Évolution) :", value=def_max_evt, step=pas_evt, key="num_max_evt")
+
+            # --- Cases à cocher des échelles indépendantes (Comparatifs) ---
+            st.sidebar.markdown("#### 📏 Échelles (Comparatifs)")
+            activer_echelle_sel = st.sidebar.checkbox("Ajuster l'échelle (Sélection)", value=False, key="cb_echelle_sel")
+            activer_echelle_glob = st.sidebar.checkbox("Ajuster l'échelle (Top National)", value=False, key="cb_echelle_glob")
+
+            # --- Graphique Évolution Historique ---
             st.write("---")
             st.write(f"## ⏱️ Évolution historique multilatérale ({annee_debut} - {annee_fin})")
             if etabs_selectionnes:
@@ -396,48 +436,126 @@ if not df.empty:
             else:
                 st.info("💡 Sélectionnez des établissements à gauche pour tracer les courbes.")
 
+##########################################################################################
+# BLOC 4
+##########################################################################################
+
             st.write("---")
             if annee_selectionnee:
                 st.write(f"## 🏛️ Analyses comparatives (année {annee_selectionnee})")
                 
                 est_horizontal = (orientation_choix == "Horizontale")
+                df_annee_base = df[df[col_annee] == int(annee_selectionnee)].copy()
+                for ind in indicateurs_choisis:
+                    df_annee_base[ind] = pd.to_numeric(df_annee_base[ind], errors='coerce')
+
+                # --- Préparation des données du Graphique 1 (Sélection) ---
+                df_sel_melted = pd.DataFrame()
+                ordre_etabs = []
+                if etabs_selectionnes:
+                    df_selection_clean = df_annee_base[df_annee_base[col_etab].isin(etabs_selectionnes)].copy()
+                    premier_ind = indicateurs_choisis[0]
+                    df_selection_clean = (
+                        df_selection_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
+                        .mean()
+                        .sort_values(
+                            by=premier_ind, 
+                            ascending=est_horizontal, 
+                            na_position="first" if est_horizontal else "last"
+                        )
+                    )
+                    ordre_etabs = df_selection_clean[col_etab].tolist()
+                    df_sel_melted = df_selection_clean.melt(
+                        id_vars=[col_etab], 
+                        value_vars=indicateurs_choisis, 
+                        var_name="Indicateur", 
+                        value_name="Montant"
+                    ).dropna()
+                    df_sel_melted["Indicateur"] = df_sel_melted["Indicateur"].map(labels_propres)
+
+                # --- Préparation des données du Graphique 2 (Contexte National) ---
+                df_glob_melted = pd.DataFrame()
+                ordre_etabs_glob = []
+                df_annee_base_clean = df_annee_base.dropna(subset=indicateurs_choisis).copy()
+                if top_univ_seulement:
+                    etabs_config = set()
+                    for cat in ["alliances", "groupes", "typologies"]:
+                        for sous_liste in config.get(cat, {}).values():
+                            etabs_config.update(sous_liste)
+                    df_global_clean = df_annee_base_clean[df_annee_base_clean[col_etab].isin(etabs_config)]
+                else:
+                    df_global_clean = df_annee_base_clean
+
+                if not df_global_clean.empty:
+                    premier_ind = indicateurs_choisis[0]
+                    top_df = (
+                        df_global_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
+                        .mean()
+                        .sort_values(by=premier_ind, ascending=False)
+                        .head(nb_top)
+                        .sort_values(by=premier_ind, ascending=est_horizontal)
+                    )
+                    ordre_etabs_glob = top_df[col_etab].tolist()
+                    df_glob_melted = top_df.melt(
+                        id_vars=[col_etab], 
+                        value_vars=indicateurs_choisis, 
+                        var_name="Indicateur", 
+                        value_name="Montant"
+                    ).dropna()
+                    df_glob_melted["Indicateur"] = df_glob_melted["Indicateur"].map(labels_propres)
+
+                # --- Saisie des bornes Min/Max indépendantes ---
+                sel_min_val, sel_max_val = None, None
+                if activer_echelle_sel and not df_sel_melted.empty:
+                    def_min_sel = float(df_sel_melted["Montant"].min())
+                    def_max_sel = float(df_sel_melted["Montant"].max())
+                    pas_sel = (def_max_sel - def_min_sel) / 20 if def_max_sel != def_min_sel else 100.0
+                    
+                    sel_min_val = st.sidebar.number_input("Min (Sélection) :", value=def_min_sel, step=pas_sel, key="num_min_sel")
+                    sel_max_val = st.sidebar.number_input("Max (Sélection) :", value=def_max_sel, step=pas_sel, key="num_max_sel")
+
+                glob_min_val, glob_max_val = None, None
+                if activer_echelle_glob and not df_glob_melted.empty:
+                    def_min_glob = float(df_glob_melted["Montant"].min())
+                    def_max_glob = float(df_glob_melted["Montant"].max())
+                    pas_glob = (def_max_glob - def_min_glob) / 20 if def_max_glob != def_min_glob else 100.0
+                    
+                    glob_min_val = st.sidebar.number_input("Min (Top National) :", value=def_min_glob, step=pas_glob, key="num_min_glob")
+                    glob_max_val = st.sidebar.number_input("Max (Top National) :", value=def_max_glob, step=pas_glob, key="num_max_glob")
+
+##########################################################################################
+# BLOC 5
+##########################################################################################
+
+                # Fonction de formatage abrégé (ex: 44 213 355 -> "44,2 M")
+                def formater_abrege(val):
+                    if pd.isna(val):
+                        return ""
+                    abs_val = abs(val)
+                    if abs_val >= 1_000_000_000:
+                        return f"{val / 1_000_000_000:.1f} Md".replace(".", ",")
+                    elif abs_val >= 1_000_000:
+                        return f"{val / 1_000_000:.1f} M".replace(".", ",")
+                    elif abs_val >= 1_000:
+                        return f"{val / 1_000:.0f} k"
+                    elif abs_val >= 10:
+                        return f"{val:.0f}"
+                    else:
+                        return f"{val:.1f}".replace(".", ",")
+
+                # --- Affichage des graphiques ---
                 if est_horizontal:
                     graphe_col1, graphe_col2 = st.columns(2)
                 else:
                     graphe_col1 = st.container()
                     graphe_col2 = st.container()
 
-                df_annee_base = df[df[col_annee] == int(annee_selectionnee)].copy()
-                for ind in indicateurs_choisis:
-                    df_annee_base[ind] = pd.to_numeric(df_annee_base[ind], errors='coerce')
-                
-                # --- GRAPHIQUE 1 : ZOOM SELECTION ---
                 with graphe_col1:
                     st.write("### 🎯 Zoom sur votre sélection")
                     if etabs_selectionnes:
-                        df_selection_clean = df_annee_base[df_annee_base[col_etab].isin(etabs_selectionnes)].copy()
-                        premier_ind = indicateurs_choisis[0]
-                        
-                        df_selection_clean = (
-                            df_selection_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
-                            .mean()
-                            .sort_values(
-                                by=premier_ind, 
-                                ascending=est_horizontal, 
-                                na_position="first" if est_horizontal else "last"
-                            )
-                        )
-                        ordre_etabs = df_selection_clean[col_etab].tolist()
-                        
-                        df_sel_melted = df_selection_clean.melt(
-                            id_vars=[col_etab], 
-                            value_vars=indicateurs_choisis, 
-                            var_name="Indicateur", 
-                            value_name="Montant"
-                        ).dropna()
-                        df_sel_melted["Indicateur"] = df_sel_melted["Indicateur"].map(labels_propres)
-                        
                         if not df_sel_melted.empty:
+                            df_sel_melted["Texte_Valeur"] = df_sel_melted["Montant"].apply(formater_abrege)
+
                             fig_bar_sel = px.bar(
                                 df_sel_melted, 
                                 x="Montant" if est_horizontal else col_etab, 
@@ -445,15 +563,34 @@ if not df.empty:
                                 color="Indicateur", 
                                 barmode="group", 
                                 orientation='h' if est_horizontal else 'v', 
-                                title="Structure interne du groupe"
+                                title="Structure interne du groupe",
+                                text="Texte_Valeur" if afficher_valeurs else None
                             )
+                            
+                            if afficher_valeurs:
+                                fig_bar_sel.update_traces(
+                                    textposition="outside", 
+                                    cliponaxis=False,
+                                    constraintext="none",
+                                    textfont=dict(size=11)
+                                )
                             
                             if est_horizontal:
                                 fig_bar_sel.update_yaxes(categoryorder="array", categoryarray=ordre_etabs)
-                                fig_bar_sel.update_layout(height=min(800, 300 + (len(df_selection_clean) * 25)))
+                                fig_bar_sel.update_layout(
+                                    height=min(800, 300 + (len(ordre_etabs) * 25)),
+                                    margin=dict(r=75) if afficher_valeurs else dict(r=20)
+                                )
+                                if activer_echelle_sel and sel_min_val is not None and sel_max_val is not None:
+                                    fig_bar_sel.update_xaxes(range=[sel_min_val, sel_max_val])
                             else:
                                 fig_bar_sel.update_xaxes(categoryorder="array", categoryarray=ordre_etabs, tickangle=-45)
-                                fig_bar_sel.update_layout(height=550)
+                                fig_bar_sel.update_layout(
+                                    height=550,
+                                    margin=dict(t=70) if afficher_valeurs else dict(t=50)
+                                )
+                                if activer_echelle_sel and sel_min_val is not None and sel_max_val is not None:
+                                    fig_bar_sel.update_yaxes(range=[sel_min_val, sel_max_val])
                             
                             if etab_surbrillance != "Aucune" and etab_surbrillance in df_sel_melted[col_etab].values:
                                 for trace in fig_bar_sel.data:
@@ -467,41 +604,12 @@ if not df.empty:
                     else: 
                         st.info("💡 Sélectionnez des établissements.")
                 
-                # --- GRAPHIQUE 2 : CONTEXTE NATIONAL ---
                 with graphe_col2:
                     st.write("### 🌐 Contexte national global")
-                    df_annee_base_clean = df_annee_base.dropna(subset=indicateurs_choisis).copy()
-                    
-                    if top_univ_seulement:
-                        etabs_config = set()
-                        for cat in ["alliances", "groupes", "typologies"]:
-                            for sous_liste in config.get(cat, {}).values():
-                                etabs_config.update(sous_liste)
-                        df_global_clean = df_annee_base_clean[df_annee_base_clean[col_etab].isin(etabs_config)]
-                    else:
-                        df_global_clean = df_annee_base_clean
-
                     if not df_global_clean.empty:
-                        premier_ind = indicateurs_choisis[0]
-                        
-                        top_df = (
-                            df_global_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
-                            .mean()
-                            .sort_values(by=premier_ind, ascending=False)
-                            .head(nb_top)
-                            .sort_values(by=premier_ind, ascending=est_horizontal)
-                        )
-                        ordre_etabs_glob = top_df[col_etab].tolist()
-                        
-                        df_glob_melted = top_df.melt(
-                            id_vars=[col_etab], 
-                            value_vars=indicateurs_choisis, 
-                            var_name="Indicateur", 
-                            value_name="Montant"
-                        ).dropna()
-                        df_glob_melted["Indicateur"] = df_glob_melted["Indicateur"].map(labels_propres)
-                        
                         if not df_glob_melted.empty:
+                            df_glob_melted["Texte_Valeur"] = df_glob_melted["Montant"].apply(formater_abrege)
+
                             fig_bar_glob = px.bar(
                                 df_glob_melted, 
                                 x="Montant" if est_horizontal else col_etab, 
@@ -509,15 +617,34 @@ if not df.empty:
                                 color="Indicateur", 
                                 barmode="group", 
                                 orientation='h' if est_horizontal else 'v', 
-                                title="Top National"
+                                title="Top National",
+                                text="Texte_Valeur" if afficher_valeurs else None
                             )
+                            
+                            if afficher_valeurs:
+                                fig_bar_glob.update_traces(
+                                    textposition="outside", 
+                                    cliponaxis=False,
+                                    constraintext="none",
+                                    textfont=dict(size=11)
+                                )
                             
                             if est_horizontal:
                                 fig_bar_glob.update_yaxes(categoryorder="array", categoryarray=ordre_etabs_glob)
-                                fig_bar_glob.update_layout(height=min(800, 300 + (nb_top * 20)))
+                                fig_bar_glob.update_layout(
+                                    height=min(800, 300 + (nb_top * 20)),
+                                    margin=dict(r=75) if afficher_valeurs else dict(r=20)
+                                )
+                                if activer_echelle_glob and glob_min_val is not None and glob_max_val is not None:
+                                    fig_bar_glob.update_xaxes(range=[glob_min_val, glob_max_val])
                             else:
                                 fig_bar_glob.update_xaxes(categoryorder="array", categoryarray=ordre_etabs_glob, tickangle=-45)
-                                fig_bar_glob.update_layout(height=550)
+                                fig_bar_glob.update_layout(
+                                    height=550,
+                                    margin=dict(t=70) if afficher_valeurs else dict(t=50)
+                                )
+                                if activer_echelle_glob and glob_min_val is not None and glob_max_val is not None:
+                                    fig_bar_glob.update_yaxes(range=[glob_min_val, glob_max_val])
                             
                             if etab_surbrillance != "Aucune" and etab_surbrillance in df_glob_melted[col_etab].values:
                                 for trace in fig_bar_glob.data:

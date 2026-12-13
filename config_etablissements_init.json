@@ -293,7 +293,26 @@
   },
   "etab_mis_en_evidence": "Université de Lorraine",
   "periode_analyse": [
-    2010,
+    2021,
     2026
-  ]
+  ],
+  "checkboxes": {
+    "cb_udice": false,
+    "cb_init": false,
+    "cb_auref": false,
+    "cb_anvpca": true,
+    "cb_sup": false,
+    "cb_g1": false,
+    "cb_g2": false,
+    "cb_sante": false,
+    "cb_sans": false,
+    "cb_sci": false,
+    "cb_droit": false,
+    "cb_lettres": false
+  },
+  "nb_top": 50,
+  "top_tous_etabs": false,
+  "top_univ_seulement": true,
+  "orientation_barres": "Verticale",
+  "afficher_valeurs": true
 }

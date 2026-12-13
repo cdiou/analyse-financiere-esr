@@ -310,9 +310,12 @@
     "cb_droit": false,
     "cb_lettres": false
   },
-  "nb_top": 50,
+  "nb_top": 65,
   "top_tous_etabs": false,
   "top_univ_seulement": true,
   "orientation_barres": "Verticale",
-  "afficher_valeurs": true
+  "afficher_valeurs": true,
+  "indicateurs_choisis": [
+    "fonds_de_roulement_en_jours_de_fonctionnement"
+  ]
 }

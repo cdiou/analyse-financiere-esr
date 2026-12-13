@@ -33,6 +33,8 @@ def ensure_config_defaults(data):
         data["orientation_barres"] = "Horizontale"
     if "afficher_valeurs" not in data:
         data["afficher_valeurs"] = False
+    if "indicateurs_choisis" not in data:
+        data["indicateurs_choisis"] = ["resultat_net_comptable"]
     return data
 
 def load_config():
@@ -64,7 +66,8 @@ def load_config():
         "nb_top": 15,
         "top_univ_seulement": True,
         "orientation_barres": "Horizontale",
-        "afficher_valeurs": False
+        "afficher_valeurs": False,
+        "indicateurs_choisis": ["resultat_net_comptable"]
     }
     save_config(fallback)
     return fallback
@@ -318,15 +321,27 @@ if not df.empty:
 
     if indicateurs_presents:
         st.subheader("📊 Sélection des indicateurs de performance")
-        indicateur_par_defaut = "resultat_net_comptable"
-        valeurs_par_defaut = [indicateur_par_defaut] if indicateur_par_defaut in indicateurs_presents else [indicateurs_presents[0]]
+        
+        # Récupération des indicateurs sauvegardés (en vérifiant qu'ils existent bien dans le jeu de données)
+        inds_stockes = config.get("indicateurs_choisis", [])
+        valeurs_par_defaut = [ind for ind in inds_stockes if ind in indicateurs_presents]
+        
+        # Si la liste sauvegardée est vide (ex. première ouverture), appliquer le défaut
+        if not valeurs_par_defaut and "indicateurs_choisis" not in config:
+            indicateur_par_defaut = "resultat_net_comptable"
+            valeurs_par_defaut = [indicateur_par_defaut] if indicateur_par_defaut in indicateurs_presents else [indicateurs_presents[0]]
         
         indicateurs_choisis = st.multiselect(
             "Sélectionnez UN ou DEUX indicateurs financiers à croiser :", 
             options=indicateurs_presents, 
             default=valeurs_par_defaut, 
-            format_func=lambda x: labels_propres[x]
+            format_func=lambda x: labels_propres[x],
+            key="multiselect_indicateurs"
         )
+        
+        if indicateurs_choisis != config.get("indicateurs_choisis"):
+            config["indicateurs_choisis"] = indicateurs_choisis
+            save_config(config)
         
         if not indicateurs_choisis:
             st.warning("⚠️ Veuillez sélectionner au moins un indicateur financier pour afficher les graphiques.")
@@ -527,7 +542,7 @@ if not df.empty:
 # BLOC 5
 ##########################################################################################
 
-                # Fonction de formatage abrégé (ex: 44 213 355 -> "44,2 M")
+                # Fonction de formatage abrégé avec 1 décimale (ex: "44,2 M", "850,4 k", "12,0")
                 def formater_abrege(val):
                     if pd.isna(val):
                         return ""
@@ -537,9 +552,7 @@ if not df.empty:
                     elif abs_val >= 1_000_000:
                         return f"{val / 1_000_000:.1f} M".replace(".", ",")
                     elif abs_val >= 1_000:
-                        return f"{val / 1_000:.0f} k"
-                    elif abs_val >= 10:
-                        return f"{val:.0f}"
+                        return f"{val / 1_000:.1f} k".replace(".", ",")
                     else:
                         return f"{val:.1f}".replace(".", ",")
 

@@ -7,7 +7,7 @@ import io
 from datetime import datetime
 
 st.set_page_config(page_title="Indicateurs Financiers ESR", page_icon="📊", layout="wide")
-st.title("📊 Analyse Multi-Indicateurs des Opérateurs de l'ESR")
+st.title("📊 Analyse multi-indicateurs des opérateurs de l'ESR")
 
 FICHIER_JSON = "fr-esr-operateurs-indicateurs-financiers.json"
 CONFIG_FILE = "config_etablissements.json"
@@ -241,7 +241,7 @@ if not df.empty:
     st.sidebar.checkbox("🏢 Groupe I", key="cb_g1", on_change=update_selection_from_checkboxes)
     st.sidebar.checkbox("🏫 Groupe II", key="cb_g2", on_change=update_selection_from_checkboxes)
 
-    st.sidebar.subheader("🧬 Typologie des Établissements")
+    st.sidebar.subheader("🧬 Typologie des établissements")
     st.sidebar.checkbox("🩺 Pluridisciplinaire avec santé", key="cb_sante", on_change=update_selection_from_checkboxes)
     st.sidebar.checkbox("🍃 Pluridisciplinaire sans santé", key="cb_sans", on_change=update_selection_from_checkboxes)
     st.sidebar.checkbox("🔬 Scientifique et/ou médicale", key="cb_sci", on_change=update_selection_from_checkboxes)
@@ -334,7 +334,7 @@ if not df.empty:
         save_config(config)
 
     top_univ_seulement = st.sidebar.checkbox(
-        "Ne comparer qu'aux autres universités", 
+        "Ne comparer qu'aux universités", 
         value=config.get("top_univ_seulement", True),
         key="cb_top_univ"
     )
@@ -404,21 +404,57 @@ if not df.empty:
 
             st.write("---")
             if annee_selectionnee:
-                st.write(f"## 🏛️ Analyses Comparatives (Année {annee_selectionnee})")
+                st.write(f"## 🏛️ Analyses comparatives (année {annee_selectionnee})")
                 graphe_col1, graphe_col2 = st.columns(2)
-                df_annee_base = df[df[col_annee] == int(annee_selectionnee)]
+                df_annee_base = df[df[col_annee] == int(annee_selectionnee)].copy()
+                
+                # Conversion numérique explicite pour sécuriser le tri
+                for ind in indicateurs_choisis:
+                    df_annee_base[ind] = pd.to_numeric(df_annee_base[ind], errors='coerce')
                 
                 with graphe_col1:
                     st.write("### 🎯 Zoom sur votre sélection")
                     if etabs_selectionnes:
-                        df_selection_clean = df_annee_base[df_annee_base[col_etab].isin(etabs_selectionnes)]
-                        df_sel_melted = df_selection_clean.melt(id_vars=[col_etab], value_vars=indicateurs_choisis, var_name="Indicateur", value_name="Montant").dropna()
+                        df_selection_clean = df_annee_base[df_annee_base[col_etab].isin(etabs_selectionnes)].copy()
+                        
+                        premier_ind = indicateurs_choisis[0]
+                        
+                        # 1. Sécuriser l'unicité par établissement (au cas où) et trier du plus petit au plus grand
+                        # Dans un graphique horizontal Plotly, le 1er élément est en bas et le dernier est en haut
+                        df_selection_clean = (
+                            df_selection_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
+                            .mean()
+                            .sort_values(by=premier_ind, ascending=True, na_position="first")
+                        )
+                        ordre_etabs = df_selection_clean[col_etab].tolist()
+                        
+                        df_sel_melted = df_selection_clean.melt(
+                            id_vars=[col_etab], 
+                            value_vars=indicateurs_choisis, 
+                            var_name="Indicateur", 
+                            value_name="Montant"
+                        ).dropna()
                         df_sel_melted["Indicateur"] = df_sel_melted["Indicateur"].map(labels_propres)
+                        
                         if not df_sel_melted.empty:
-                            fig_bar_sel = px.bar(df_sel_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title="Structure interne du groupe")
+                            fig_bar_sel = px.bar(
+                                df_sel_melted, 
+                                x="Montant", 
+                                y=col_etab, 
+                                color="Indicateur", 
+                                barmode="group", 
+                                orientation='h', 
+                                title="Structure interne du groupe"
+                            )
+                            
+                            # 2. Forcer l'ordre exact sur l'axe Y
+                            fig_bar_sel.update_yaxes(
+                                categoryorder="array", 
+                                categoryarray=ordre_etabs
+                            )
                             
                             hauteur_sel = min(800, 300 + (len(df_selection_clean) * 25))
-                            fig_bar_sel.update_layout(yaxis={'categoryorder':'total ascending'}, height=hauteur_sel)
+                            fig_bar_sel.update_layout(height=hauteur_sel)
                             
                             if etab_surbrillance != "Aucune" and etab_surbrillance in df_sel_melted[col_etab].values:
                                 for trace in fig_bar_sel.data:
@@ -432,8 +468,8 @@ if not df.empty:
                         st.info("💡 Sélectionnez des établissements.")
                 
                 with graphe_col2:
-                    st.write("### 🌐 Contexte National Global")
-                    df_annee_base_clean = df_annee_base.dropna(subset=indicateurs_choisis)
+                    st.write("### 🌐 Contexte national global")
+                    df_annee_base_clean = df_annee_base.dropna(subset=indicateurs_choisis).copy()
                     
                     if top_univ_seulement:
                         etabs_config = set()
@@ -446,14 +482,45 @@ if not df.empty:
                         df_global_clean = df_annee_base_clean
 
                     if not df_global_clean.empty:
-                        top_df = df_global_clean.nlargest(nb_top, indicateurs_choisis)
-                        df_glob_melted = top_df.melt(id_vars=[col_etab], value_vars=indicateurs_choisis, var_name="Indicateur", value_name="Montant").dropna()
+                        premier_ind = indicateurs_choisis[0]
+                        
+                        # 1. Dédupliquer, prendre les N plus grands, puis inverser pour l'affichage (du plus petit au plus grand)
+                        top_df = (
+                            df_global_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
+                            .mean()
+                            .sort_values(by=premier_ind, ascending=False)
+                            .head(nb_top)
+                            .sort_values(by=premier_ind, ascending=True)
+                        )
+                        ordre_etabs_glob = top_df[col_etab].tolist()
+                        
+                        df_glob_melted = top_df.melt(
+                            id_vars=[col_etab], 
+                            value_vars=indicateurs_choisis, 
+                            var_name="Indicateur", 
+                            value_name="Montant"
+                        ).dropna()
                         df_glob_melted["Indicateur"] = df_glob_melted["Indicateur"].map(labels_propres)
+                        
                         if not df_glob_melted.empty:
-                            fig_bar_glob = px.bar(df_glob_melted, x="Montant", y=col_etab, color="Indicateur", barmode="group", orientation='h', title="Top National")
+                            fig_bar_glob = px.bar(
+                                df_glob_melted, 
+                                x="Montant", 
+                                y=col_etab, 
+                                color="Indicateur", 
+                                barmode="group", 
+                                orientation='h', 
+                                title="Top National"
+                            )
+                            
+                            # 2. Forcer l'ordre exact sur l'axe Y
+                            fig_bar_glob.update_yaxes(
+                                categoryorder="array", 
+                                categoryarray=ordre_etabs_glob
+                            )
                             
                             hauteur_glob = min(800, 300 + (nb_top * 20))
-                            fig_bar_glob.update_layout(yaxis={'categoryorder':'total ascending'}, height=hauteur_glob)
+                            fig_bar_glob.update_layout(height=hauteur_glob)
                             
                             if etab_surbrillance != "Aucune" and etab_surbrillance in df_glob_melted[col_etab].values:
                                 for trace in fig_bar_glob.data:

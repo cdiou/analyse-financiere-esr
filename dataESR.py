@@ -11,7 +11,7 @@ import io
 from datetime import datetime
 
 st.set_page_config(page_title="Indicateurs Financiers ESR", page_icon="📊", layout="wide")
-st.title("📊 Analyse multi-indicateurs des opérateurs de l'ESR")
+st.title("🔎 Analyse multi-indicateurs des opérateurs de l'ESR")
 
 FICHIER_JSON = "fr-esr-operateurs-indicateurs-financiers.json"
 CONFIG_FILE = "config_etablissements.json"
@@ -338,7 +338,7 @@ if not df.empty:
     labels_propres = {c: ' '.join([w.capitalize() for w in c.split('_')]) for c in indicateurs_presents}
 
     if indicateurs_presents:
-        st.subheader("📊 Sélection des indicateurs de performance")
+        st.subheader("📉📈 Sélection des indicateurs de performance")
         
         inds_stockes = config.get("indicateurs_choisis", [])
         valeurs_par_defaut = [ind for ind in inds_stockes if ind in indicateurs_presents]
@@ -438,7 +438,8 @@ if not df.empty:
 
             # --- Graphique Évolution Historique (Courbes) ---
             st.write("---")
-            st.write(f"## ⏱️ Évolution historique multilatérale ({annee_debut} - {annee_fin})")
+            st.write(f"## ⏱️ Évolution historique ({annee_debut} - {annee_fin})")
+            st.write(f"### 📈 Évolution historique multilatérale ({annee_debut} - {annee_fin})")
             if etabs_selectionnes:
                 df_evt = df[(df[col_etab].isin(etabs_selectionnes)) & (df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)].sort_values(by=[col_etab, col_annee])
                 df_evt[col_annee] = df_evt[col_annee].astype(str)
@@ -466,7 +467,7 @@ if not df.empty:
                 st.plotly_chart(fig_line, use_container_width=True)
 
 ##########################################################################################
-# BLOC 4A
+# BLOC 4
 ##########################################################################################
 
                 # --- Graphique Évolution Agrégée (Barres verticales) ---
@@ -543,7 +544,7 @@ if not df.empty:
                     liste_dfs_agg.append(df_temp[[col_annee, "Valeur_Agregee", "Texte_Valeur", "Indicateur", "Detail_Popup"]])
 
 ##########################################################################################
-# BLOC 4B
+# BLOC 5
 ##########################################################################################
 
                 if liste_dfs_agg:
@@ -631,7 +632,7 @@ if not df.empty:
                 st.info("💡 Sélectionnez des établissements à gauche pour tracer les courbes.")
 
 ##########################################################################################
-# BLOC 5
+# BLOC 6
 ##########################################################################################
 
             st.write("---")
@@ -718,7 +719,7 @@ if not df.empty:
                     glob_max_val = st.sidebar.number_input("Max (Top National) :", value=def_max_glob, step=pas_glob, key="num_max_glob")
 
 ##########################################################################################
-# BLOC 6
+# BLOC 7
 ##########################################################################################
 
                 # --- Affichage des graphiques ---
@@ -783,7 +784,7 @@ if not df.empty:
                         st.info("💡 Sélectionnez des établissements.")
                 
                 with graphe_col2:
-                    st.write("### 🌐 Contexte national global")
+                    st.write("###  🇫🇷 Contexte national global")
                     if not df_global_clean.empty:
                         if not df_glob_melted.empty:
                             df_glob_melted["Texte_Valeur"] = df_glob_melted["Montant"].apply(formater_abrege)

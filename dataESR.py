@@ -124,7 +124,7 @@ else:
 
 # --- Barre latérale : Upload ---
 st.sidebar.header("🔄 Mise à jour du fichier")
-url_ministere = "https://enseignementsup-recherche.gouv.fr"
+url_ministere = "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-operateurs-indicateurs-financiers/exports/json/"
 st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_ministere)
 fichier_uploade = st.sidebar.file_uploader("2. Glissez le fichier JSON reçu ici :", type=["json"])
 

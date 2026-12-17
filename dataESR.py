@@ -115,11 +115,20 @@ def load_api_json_local(mtime):
 file_mtime = os.path.getmtime(FICHIER_JSON) if os.path.exists(FICHIER_JSON) else 0
 df = load_api_json_local(file_mtime).copy()
 
-if os.path.exists(FICHIER_JSON):
-    date_Fichier = datetime.fromtimestamp(file_mtime).strftime('%d/%m/%Y à %H:%M')
-    st.write(f"📅 **Dernière mise à jour du fichier de données :** {date_Fichier}")
-else:
-    st.write("📅 **Aucun fichier de données chargé actuellement.**")
+# --- Récupération des dates de mise à jour (données et code) ---
+info_donnees = (
+    f"📅 **Dernière mise à jour des données :** {datetime.fromtimestamp(file_mtime).strftime('%d/%m/%Y à %H:%M')}"
+    if os.path.exists(FICHIER_JSON)
+    else "📅 **Aucun fichier de données chargé actuellement**"
+)
+info_code = (
+    f"🛠️ **Dernière mise à jour du script :** {datetime.fromtimestamp(os.path.getmtime(__file__)).strftime('%d/%m/%Y à %H:%M')}"
+    if os.path.exists(__file__)
+    else ""
+)
+# Affichage côte à côte sur une même ligne
+st.write(f"{info_donnees} &nbsp;&nbsp;|&nbsp;&nbsp; {info_code}" if info_code else info_donnees)
+if not os.path.exists(FICHIER_JSON):
     st.info("👋 Bienvenue ! Veuillez glisser le fichier de données dans la barre latérale pour initialiser l'application.")
 
 # --- Barre latérale : Upload ---
@@ -436,35 +445,142 @@ if not df.empty:
             activer_echelle_sel = st.sidebar.checkbox("Ajuster l'échelle (Sélection)", value=False, key="cb_echelle_sel")
             activer_echelle_glob = st.sidebar.checkbox("Ajuster l'échelle (Top National)", value=False, key="cb_echelle_glob")
 
-            # --- Graphique Évolution Historique (Courbes) ---
+            # --- Graphique Évolution Historique (Courbes avec cases à cocher et double axe Y) ---
             st.write("---")
             st.write(f"## ⏱️ Évolution historique ({annee_debut} - {annee_fin})")
             st.write(f"### 📈 Évolution historique multilatérale ({annee_debut} - {annee_fin})")
             if etabs_selectionnes:
+                import plotly.graph_objects as go
+                from plotly.subplots import make_subplots
+
                 df_evt = df[(df[col_etab].isin(etabs_selectionnes)) & (df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)].sort_values(by=[col_etab, col_annee])
                 df_evt[col_annee] = df_evt[col_annee].astype(str)
-                df_melted = df_evt.melt(id_vars=[col_etab, col_annee], value_vars=indicateurs_choisis, var_name="Indicateur", value_name="Montant")
-                df_melted["Indicateur"] = df_melted["Indicateur"].map(labels_propres)
-                
-                if len(etabs_selectionnes) == 1:
-                    fig_line = px.line(df_melted, x=col_annee, y="Montant", color="Indicateur", title=f"Suivi annuel pour {etabs_selectionnes[0]}", markers=True)
-                else:
-                    fig_line = px.line(df_melted, x=col_annee, y="Montant", color=col_etab, line_dash="Indicateur", title="Comparatif historique croisé", markers=True)
-                
-                if activer_echelle_perso and y_min_val is not None and y_max_val is not None:
-                    fig_line.update_yaxes(range=[y_min_val, y_max_val])
 
-                if etab_surbrillance != "Aucune":
-                    fig_line.for_each_trace(
-                        lambda t: t.update(
-                            line=dict(color="#E63946", width=6),
-                            marker=dict(color="#E63946", size=10)
+                # Cases à cocher au-dessus du graphique pour filtrer les courbes affichées (empilées verticalement)
+                indicateurs_affiches_evt = []
+                if len(indicateurs_choisis) == 2:
+                    st.caption(f"#### 👁️ Courbes à afficher sur ce graphique :")
+                    for ind in indicateurs_choisis:
+                        if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_evt_{ind}"):
+                            indicateurs_affiches_evt.append(ind)
+                else:
+                    indicateurs_affiches_evt = list(indicateurs_choisis)
+
+
+                if not indicateurs_affiches_evt:
+                    st.info("💡 Cochez au moins un indicateur ci-dessus pour afficher les courbes.")
+                else:
+                    # Détection de la nécessité d'un double axe Y (uniquement si 2 indicateurs sont cochés)
+                    activer_double_axe_evt = False
+                    ind_axe_sec = None
+
+                    if len(indicateurs_affiches_evt) == 2:
+                        ind1, ind2 = indicateurs_affiches_evt[0], indicateurs_affiches_evt[1]
+                        max1 = pd.to_numeric(df_evt[ind1], errors='coerce').abs().max()
+                        max2 = pd.to_numeric(df_evt[ind2], errors='coerce').abs().max()
+
+                        est_unitaire_1 = any(m in ind1.lower() for m in ["jour", "dizambourg", "ratio", "taux", "part"])
+                        est_unitaire_2 = any(m in ind2.lower() for m in ["jour", "dizambourg", "ratio", "taux", "part"])
+
+                        ecart_echelle = (
+                            pd.notna(max1) and pd.notna(max2) 
+                            and min(max1, max2) > 0 
+                            and (max(max1, max2) / min(max1, max2) > 100)
                         )
-                        if (etab_surbrillance in t.name or len(etabs_selectionnes) == 1)
-                        else t.update(line=dict(width=1.5), opacity=0.5)
+
+                        if (est_unitaire_1 != est_unitaire_2) or ecart_echelle:
+                            activer_double_axe_evt = True
+                            if est_unitaire_1 != est_unitaire_2:
+                                ind_axe_sec = ind2 if est_unitaire_2 else ind1
+                            else:
+                                ind_axe_sec = ind2 if max2 < max1 else ind1
+
+                    fig_line = make_subplots(specs=[[{"secondary_y": activer_double_axe_evt}]])
+                    palette_couleurs = px.colors.qualitative.Plotly
+
+                    # Cas 1 : Un seul établissement sélectionné (une couleur par indicateur)
+                    if len(etabs_selectionnes) == 1:
+                        etab_unique = etabs_selectionnes[0]
+                        for idx_ind, ind in enumerate(indicateurs_affiches_evt):
+                            est_sec = activer_double_axe_evt and (ind == ind_axe_sec)
+                            couleur = "#E63946" if etab_surbrillance != "Aucune" else palette_couleurs[idx_ind % len(palette_couleurs)]
+                            largeur = 6 if etab_surbrillance != "Aucune" else 2.5
+                            taille_point = 10 if etab_surbrillance != "Aucune" else 6
+
+                            fig_line.add_trace(
+                                go.Scatter(
+                                    x=df_evt[col_annee],
+                                    y=df_evt[ind],
+                                    mode="lines+markers",
+                                    name=labels_propres[ind],
+                                    line=dict(color=couleur, width=largeur, dash="dash" if idx_ind == 1 else "solid"),
+                                    marker=dict(color=couleur, size=taille_point)
+                                ),
+                                secondary_y=est_sec
+                            )
+                        titre_line = f"Suivi annuel pour {etab_unique}"
+
+                    # Cas 2 : Plusieurs établissements sélectionnés (une couleur par établissement, trait plein/pointillé par indicateur)
+                    else:
+                        etabs_ordonnes = sorted(df_evt[col_etab].unique())
+                        for idx_etab, etab in enumerate(etabs_ordonnes):
+                            df_sub_etab = df_evt[df_evt[col_etab] == etab]
+                            est_surbrillance = (etab_surbrillance != "Aucune") and (etab == etab_surbrillance)
+                            couleur_base = "#E63946" if est_surbrillance else palette_couleurs[idx_etab % len(palette_couleurs)]
+                            largeur = 6 if est_surbrillance else (1.5 if etab_surbrillance != "Aucune" else 2)
+                            opacite = 1.0 if (est_surbrillance or etab_surbrillance == "Aucune") else 0.45
+                            taille_point = 10 if est_surbrillance else 6
+
+                            for idx_ind, ind in enumerate(indicateurs_affiches_evt):
+                                est_sec = activer_double_axe_evt and (ind == ind_axe_sec)
+                                nom_trace = f"{etab} — {labels_propres[ind]}" if len(indicateurs_affiches_evt) == 2 else etab
+
+                                fig_line.add_trace(
+                                    go.Scatter(
+                                        x=df_sub_etab[col_annee],
+                                        y=df_sub_etab[ind],
+                                        mode="lines+markers",
+                                        name=nom_trace,
+                                        opacity=opacite,
+                                        line=dict(
+                                            color=couleur_base,
+                                            width=largeur,
+                                            dash="dash" if idx_ind == 1 else "solid"
+                                        ),
+                                        marker=dict(color=couleur_base, size=taille_point)
+                                    ),
+                                    secondary_y=est_sec
+                                )
+                        titre_line = "Comparatif historique croisé"
+
+                    fig_line.update_traces(
+                        hovertemplate=(
+                            "<b>%{fullData.name}</b><br>"
+                            "Exercice : %{x}<br>"
+                            "Valeur : <b>%{y:,.2f}</b>"
+                            "<extra></extra>"
+                        )
                     )
-                    
-                st.plotly_chart(fig_line, use_container_width=True)
+
+                    fig_line.update_layout(
+                        title=titre_line,
+                        xaxis=dict(title="Exercice", type="category"),
+                        hovermode="closest"
+                    )
+
+                    if activer_double_axe_evt:
+                        ind_pri = [i for i in indicateurs_affiches_evt if i != ind_axe_sec][0]
+                        fig_line.update_yaxes(title_text=f"{labels_propres[ind_pri]} (Axe gauche)", secondary_y=False)
+                        fig_line.update_yaxes(title_text=f"{labels_propres[ind_axe_sec]} (Axe droit — pointillés)", secondary_y=True, showgrid=False)
+                    else:
+                        titre_y = labels_propres[indicateurs_affiches_evt[0]] if len(indicateurs_affiches_evt) == 1 else "Montant / Valeur"
+                        fig_line.update_yaxes(title_text=titre_y, secondary_y=False)
+
+                    if activer_echelle_perso and y_min_val is not None and y_max_val is not None:
+                        fig_line.update_yaxes(range=[y_min_val, y_max_val], secondary_y=False)
+
+                    st.plotly_chart(fig_line, use_container_width=True)
+
 
 ##########################################################################################
 # BLOC 4
@@ -472,6 +588,16 @@ if not df.empty:
 
                 # --- Graphique Évolution Agrégée (Barres verticales) ---
                 st.write(f"### 📊 Évolution agrégée de la sélection ({annee_debut} - {annee_fin})")
+
+                # Cases à cocher empilées verticalement au-dessus du graphique en barres
+                indicateurs_affiches_agg = []
+                if len(indicateurs_choisis) == 2:
+                    st.caption(f"#### 👁️ Barres à afficher sur ce graphique :")
+                    for ind in indicateurs_choisis:
+                        if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_agg_{ind}"):
+                            indicateurs_affiches_agg.append(ind)
+                else:
+                    indicateurs_affiches_agg = list(indicateurs_choisis)
 
                 col_charges_pers = next((c for c in df.columns if labels_propres.get(c) == "Charges De Personnel" or c == "charges_de_personnel"), None)
                 col_prod_enc = next((c for c in df.columns if labels_propres.get(c) == "Produits De Fonctionnement Encaissables" or c == "produits_de_fonctionnement_encaissables"), None)
@@ -482,66 +608,69 @@ if not df.empty:
                 liste_dfs_agg = []
                 df_agg_export = pd.DataFrame()
 
-                for ind in indicateurs_choisis:
-                    df_evt[ind] = pd.to_numeric(df_evt[ind], errors='coerce')
-                    ind_lower = ind.lower()
+                if not indicateurs_affiches_agg:
+                    st.info("💡 Cochez au moins un indicateur ci-dessus pour afficher les barres.")
+                else:
+                    for ind in indicateurs_affiches_agg:
+                        df_evt[ind] = pd.to_numeric(df_evt[ind], errors='coerce')
+                        ind_lower = ind.lower()
 
-                    # CAS 1 : Ratio Dizambourg -> (Somme Charges De Personnel / Somme Produits De Fonctionnement Encaissables) * 100
-                    if "dizambourg" in ind_lower or ("charges_de_personnel" in ind_lower and "produits" in ind_lower):
-                        if col_charges_pers and col_prod_enc:
-                            df_evt[col_charges_pers] = pd.to_numeric(df_evt[col_charges_pers], errors='coerce')
-                            df_evt[col_prod_enc] = pd.to_numeric(df_evt[col_prod_enc], errors='coerce')
-                            
-                            df_valide = df_evt.dropna(subset=[col_charges_pers, col_prod_enc]).copy()
-                            df_valide = df_valide[df_valide[col_prod_enc] > 0]
-                            df_temp = df_valide.groupby(col_annee, as_index=False)[[col_charges_pers, col_prod_enc]].sum()
-                            
-                            df_temp["Valeur_Agregee"] = (df_temp[col_charges_pers].abs() / df_temp[col_prod_enc]) * 100
-                            label_ind = f"{labels_propres[ind]} (Ratio global %)"
-                            df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(lambda x: formater_abrege(x, unite="%"))
-                            df_temp["Detail_Popup"] = df_temp.apply(
-                                lambda r: f"Total Charges de personnel : {formater_abrege(abs(r[col_charges_pers]))} €<br>Total Produits encaissables : {formater_abrege(r[col_prod_enc])} €",
-                                axis=1
-                            )
+                        # CAS 1 : Ratio Dizambourg -> (Somme Charges De Personnel / Somme Produits De Fonctionnement Encaissables) * 100
+                        if "dizambourg" in ind_lower or ("charges_de_personnel" in ind_lower and "produits" in ind_lower):
+                            if col_charges_pers and col_prod_enc:
+                                df_evt[col_charges_pers] = pd.to_numeric(df_evt[col_charges_pers], errors='coerce')
+                                df_evt[col_prod_enc] = pd.to_numeric(df_evt[col_prod_enc], errors='coerce')
+                                
+                                df_valide = df_evt.dropna(subset=[col_charges_pers, col_prod_enc]).copy()
+                                df_valide = df_valide[df_valide[col_prod_enc] > 0]
+                                df_temp = df_valide.groupby(col_annee, as_index=False)[[col_charges_pers, col_prod_enc]].sum()
+                                
+                                df_temp["Valeur_Agregee"] = (df_temp[col_charges_pers].abs() / df_temp[col_prod_enc]) * 100
+                                label_ind = f"{labels_propres[ind]} (Ratio global %)"
+                                df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(lambda x: formater_abrege(x, unite="%"))
+                                df_temp["Detail_Popup"] = df_temp.apply(
+                                    lambda r: f"Total Charges de personnel : {formater_abrege(abs(r[col_charges_pers]))} €<br>Total Produits encaissables : {formater_abrege(r[col_prod_enc])} €",
+                                    axis=1
+                                )
+                            else:
+                                st.error(f"⚠️ Colonnes manquantes pour Dizambourg : charges=`{col_charges_pers}`, produits=`{col_prod_enc}`.")
+                                continue
+
+                        # CAS 2 : Indicateurs en JOURS (Trésorerie en jours OU Fonds de roulement en jours)
+                        elif "jour" in ind_lower:
+                            est_treso = "tresorerie" in ind_lower
+                            col_numerateur = col_tresorerie if est_treso else col_fdr
+                            nom_numerateur = "Trésorerie" if est_treso else "Fonds de roulement net global"
+
+                            if col_numerateur and col_charges_dec:
+                                df_evt[col_numerateur] = pd.to_numeric(df_evt[col_numerateur], errors='coerce')
+                                df_evt[col_charges_dec] = pd.to_numeric(df_evt[col_charges_dec], errors='coerce')
+                                
+                                df_valide = df_evt.dropna(subset=[col_numerateur, col_charges_dec]).copy()
+                                df_valide = df_valide[df_valide[col_charges_dec] != 0]
+
+                                df_temp = df_valide.groupby(col_annee, as_index=False)[[col_numerateur, col_charges_dec]].sum()
+                                df_temp["Valeur_Agregee"] = (df_temp[col_numerateur] / df_temp[col_charges_dec].abs()) * 360
+                                label_ind = f"{labels_propres[ind]} (Global 360j)"
+                                df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(lambda x: formater_abrege(x, unite="j"))
+                                df_temp["Detail_Popup"] = df_temp.apply(
+                                    lambda r: f"Total {nom_numerateur} : {formater_abrege(r[col_numerateur])} €<br>Total Charges décaissables : {formater_abrege(abs(r[col_charges_dec]))} €",
+                                    axis=1
+                                )
+                            else:
+                                st.error(f"⚠️ Colonnes manquantes pour {labels_propres[ind]} : numérateur=`{col_numerateur}`, charges_dec=`{col_charges_dec}`.")
+                                continue
+
+                        # CAS 3 : Tous les autres indicateurs en somme (Résultat, CAF, Trésorerie en €, FDR en €...)
                         else:
-                            st.error(f"⚠️ Colonnes manquantes pour Dizambourg : charges=`{col_charges_pers}`, produits=`{col_prod_enc}`.")
-                            continue
+                            df_temp = df_evt.groupby(col_annee, as_index=False)[ind].sum()
+                            df_temp = df_temp.rename(columns={ind: "Valeur_Agregee"})
+                            label_ind = f"{labels_propres[ind]} (Somme)"
+                            df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(formater_abrege)
+                            df_temp["Detail_Popup"] = "Somme directe de la sélection"
 
-                    # CAS 2 : Indicateurs en JOURS (Trésorerie en jours OU Fonds de roulement en jours)
-                    elif "jour" in ind_lower:
-                        est_treso = "tresorerie" in ind_lower
-                        col_numerateur = col_tresorerie if est_treso else col_fdr
-                        nom_numerateur = "Trésorerie" if est_treso else "Fonds de roulement net global"
-
-                        if col_numerateur and col_charges_dec:
-                            df_evt[col_numerateur] = pd.to_numeric(df_evt[col_numerateur], errors='coerce')
-                            df_evt[col_charges_dec] = pd.to_numeric(df_evt[col_charges_dec], errors='coerce')
-                            
-                            df_valide = df_evt.dropna(subset=[col_numerateur, col_charges_dec]).copy()
-                            df_valide = df_valide[df_valide[col_charges_dec] != 0]
-
-                            df_temp = df_valide.groupby(col_annee, as_index=False)[[col_numerateur, col_charges_dec]].sum()
-                            df_temp["Valeur_Agregee"] = (df_temp[col_numerateur] / df_temp[col_charges_dec].abs()) * 360
-                            label_ind = f"{labels_propres[ind]} (Global 360j)"
-                            df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(lambda x: formater_abrege(x, unite="j"))
-                            df_temp["Detail_Popup"] = df_temp.apply(
-                                lambda r: f"Total {nom_numerateur} : {formater_abrege(r[col_numerateur])} €<br>Total Charges décaissables : {formater_abrege(abs(r[col_charges_dec]))} €",
-                                axis=1
-                            )
-                        else:
-                            st.error(f"⚠️ Colonnes manquantes pour {labels_propres[ind]} : numérateur=`{col_numerateur}`, charges_dec=`{col_charges_dec}`.")
-                            continue
-
-                    # CAS 3 : Tous les autres indicateurs en somme (Résultat, CAF, Trésorerie en €, FDR en €...)
-                    else:
-                        df_temp = df_evt.groupby(col_annee, as_index=False)[ind].sum()
-                        df_temp = df_temp.rename(columns={ind: "Valeur_Agregee"})
-                        label_ind = f"{labels_propres[ind]} (Somme)"
-                        df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(formater_abrege)
-                        df_temp["Detail_Popup"] = "Somme directe de la sélection"
-
-                    df_temp["Indicateur"] = label_ind
-                    liste_dfs_agg.append(df_temp[[col_annee, "Valeur_Agregee", "Texte_Valeur", "Indicateur", "Detail_Popup"]])
+                        df_temp["Indicateur"] = label_ind
+                        liste_dfs_agg.append(df_temp[[col_annee, "Valeur_Agregee", "Texte_Valeur", "Indicateur", "Detail_Popup"]])
 
 ##########################################################################################
 # BLOC 5
@@ -566,7 +695,7 @@ if not df.empty:
                         for ind_nom in indicateurs_uniques
                     ]
                     
-                    # Vérification par type OU par écart d'échelle (> 100)
+                    # Vérification par type OU par écart d'échelle (> 100), uniquement si 2 indicateurs sont cochés
                     max_par_ind = [
                         df_agg_final[df_agg_final["Indicateur"] == nom]["Valeur_Agregee"].abs().max()
                         for nom in indicateurs_uniques
@@ -583,11 +712,19 @@ if not df.empty:
 
                     # Création de la figure avec support natif du double axe Y
                     fig_bar_agg = make_subplots(specs=[[{"secondary_y": activer_double_axe}]])
-                    couleurs_defaut = px.colors.qualitative.Plotly
+                    
+                    # Palette native appliquée par Streamlit sur px.bar()
+                    couleurs_streamlit = ["#0068c9", "#83c9ff", "#ff2b2b", "#ffabab", "#29b09d"]
 
                     for idx, ind_nom in enumerate(indicateurs_uniques):
                         df_sub = df_agg_final[df_agg_final["Indicateur"] == ind_nom]
                         est_axe_secondaire = activer_double_axe and (idx == max_par_ind.index(min(max_par_ind)))
+
+                        # Retrouve l'index d'origine dans indicateurs_choisis (0 = bleu foncé, 1 = bleu clair)
+                        idx_couleur = next(
+                            (i for i, ind_code in enumerate(indicateurs_choisis) if ind_nom.startswith(labels_propres[ind_code])),
+                            idx
+                        )
 
                         fig_bar_agg.add_trace(
                             go.Bar(
@@ -595,7 +732,7 @@ if not df.empty:
                                 y=df_sub["Valeur_Agregee"],
                                 name=ind_nom,
                                 offsetgroup=str(idx),
-                                marker_color=couleurs_defaut[idx % len(couleurs_defaut)],
+                                marker_color=couleurs_streamlit[idx_couleur % len(couleurs_streamlit)],
                                 text=df_sub["Texte_Valeur"] if afficher_valeurs else None,
                                 textposition="outside" if afficher_valeurs else None,
                                 cliponaxis=False,
@@ -624,7 +761,8 @@ if not df.empty:
                         fig_bar_agg.update_yaxes(title_text="Somme (€)", secondary_y=False)
                         fig_bar_agg.update_yaxes(title_text="Jours / Ratio (%)", secondary_y=True, showgrid=False)
                     else:
-                        fig_bar_agg.update_yaxes(title_text="Montant / Valeur", secondary_y=False)
+                        titre_axe_unique = indicateurs_uniques[0] if len(indicateurs_uniques) == 1 else "Montant / Valeur"
+                        fig_bar_agg.update_yaxes(title_text=titre_axe_unique, secondary_y=False)
 
                     st.plotly_chart(fig_bar_agg, use_container_width=True)
             else:
@@ -719,8 +857,15 @@ if not df.empty:
                     glob_max_val = st.sidebar.number_input("Max (Top National) :", value=def_max_glob, step=pas_glob, key="num_max_glob")
 
 ##########################################################################################
-# BLOC 7
+# BLOC 7A
 ##########################################################################################
+
+                # --- Palette fixe pour conserver les mêmes couleurs même si une case est décochée ---
+                couleurs_streamlit = ["#0068c9", "#83c9ff", "#ff2b2b", "#ffabab", "#29b09d"]
+                map_couleurs_comparatifs = {
+                    labels_propres[ind]: couleurs_streamlit[i % len(couleurs_streamlit)]
+                    for i, ind in enumerate(indicateurs_choisis)
+                }
 
                 # --- Affichage des graphiques ---
                 if est_horizontal:
@@ -732,14 +877,36 @@ if not df.empty:
                 with graphe_col1:
                     st.write("### 🎯 Zoom sur votre sélection")
                     if etabs_selectionnes:
-                        if not df_sel_melted.empty:
-                            df_sel_melted["Texte_Valeur"] = df_sel_melted["Montant"].apply(formater_abrege)
+                        # Cases à cocher empilées verticalement pour le graphique Sélection
+                        inds_visibles_sel = []
+                        if len(indicateurs_choisis) == 2:
+                            st.caption("👁️ Barres à afficher sur ce graphique :")
+                            for ind in indicateurs_choisis:
+                                if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_sel_{ind}"):
+                                    inds_visibles_sel.append(labels_propres[ind])
+                        else:
+                            inds_visibles_sel = [labels_propres[i] for i in indicateurs_choisis]
+
+                        if not inds_visibles_sel:
+                            st.info("💡 Cochez au moins un indicateur ci-dessus pour afficher les barres.")
+                        elif not df_sel_melted.empty:
+                            df_sel_affiche = df_sel_melted[df_sel_melted["Indicateur"].isin(inds_visibles_sel)].copy()
+                            df_sel_affiche["Texte_Valeur"] = df_sel_affiche["Montant"].apply(formater_abrege)
+
+                            # Tri dynamique selon le premier indicateur coché sur ce graphique
+                            ind_tri_sel = inds_visibles_sel[0]
+                            ordre_etabs_dyn = (
+                                df_sel_affiche[df_sel_affiche["Indicateur"] == ind_tri_sel]
+                                .sort_values(by="Montant", ascending=est_horizontal)[col_etab]
+                                .tolist()
+                            )
 
                             fig_bar_sel = px.bar(
-                                df_sel_melted, 
+                                df_sel_affiche, 
                                 x="Montant" if est_horizontal else col_etab, 
                                 y=col_etab if est_horizontal else "Montant", 
                                 color="Indicateur", 
+                                color_discrete_map=map_couleurs_comparatifs,
                                 barmode="group", 
                                 orientation='h' if est_horizontal else 'v', 
                                 title="Structure interne du groupe",
@@ -755,15 +922,15 @@ if not df.empty:
                                 )
                             
                             if est_horizontal:
-                                fig_bar_sel.update_yaxes(categoryorder="array", categoryarray=ordre_etabs)
+                                fig_bar_sel.update_yaxes(categoryorder="array", categoryarray=ordre_etabs_dyn)
                                 fig_bar_sel.update_layout(
-                                    height=min(800, 300 + (len(ordre_etabs) * 25)),
+                                    height=min(800, 300 + (len(ordre_etabs_dyn) * 25)),
                                     margin=dict(r=75) if afficher_valeurs else dict(r=20)
                                 )
                                 if activer_echelle_sel and sel_min_val is not None and sel_max_val is not None:
                                     fig_bar_sel.update_xaxes(range=[sel_min_val, sel_max_val])
                             else:
-                                fig_bar_sel.update_xaxes(categoryorder="array", categoryarray=ordre_etabs, tickangle=-45)
+                                fig_bar_sel.update_xaxes(categoryorder="array", categoryarray=ordre_etabs_dyn, tickangle=-45)
                                 fig_bar_sel.update_layout(
                                     height=550,
                                     margin=dict(t=70) if afficher_valeurs else dict(t=50)
@@ -771,7 +938,7 @@ if not df.empty:
                                 if activer_echelle_sel and sel_min_val is not None and sel_max_val is not None:
                                     fig_bar_sel.update_yaxes(range=[sel_min_val, sel_max_val])
                             
-                            if etab_surbrillance != "Aucune" and etab_surbrillance in df_sel_melted[col_etab].values:
+                            if etab_surbrillance != "Aucune" and etab_surbrillance in df_sel_affiche[col_etab].values:
                                 for trace in fig_bar_sel.data:
                                     coords_etab = trace.y if est_horizontal else trace.x
                                     colors = ["#E63946" if val == etab_surbrillance else trace.marker.color for val in coords_etab]
@@ -782,18 +949,53 @@ if not df.empty:
                             st.warning("Aucune donnée disponible.")
                     else: 
                         st.info("💡 Sélectionnez des établissements.")
-                
+
+##########################################################################################
+# BLOC 7B
+##########################################################################################
+
                 with graphe_col2:
                     st.write("###  🇫🇷 Contexte national global")
                     if not df_global_clean.empty:
-                        if not df_glob_melted.empty:
-                            df_glob_melted["Texte_Valeur"] = df_glob_melted["Montant"].apply(formater_abrege)
+                        # Cases à cocher empilées verticalement pour le graphique Top National
+                        inds_visibles_glob = []
+                        if len(indicateurs_choisis) == 2:
+                            st.caption("👁️ Barres à afficher sur ce graphique :")
+                            for ind in indicateurs_choisis:
+                                if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_glob_{ind}"):
+                                    inds_visibles_glob.append(labels_propres[ind])
+                        else:
+                            inds_visibles_glob = [labels_propres[i] for i in indicateurs_choisis]
+
+                        if not inds_visibles_glob:
+                            st.info("💡 Cochez au moins un indicateur ci-dessus pour afficher les barres.")
+                        elif not df_glob_melted.empty:
+                            # Recalcul dynamique du Top National et du tri selon le premier indicateur coché
+                            ind_tri_glob_code = next(k for k, v in labels_propres.items() if v == inds_visibles_glob[0])
+                            top_df_dyn = (
+                                df_global_clean.groupby(col_etab, as_index=False)[indicateurs_choisis]
+                                .mean()
+                                .sort_values(by=ind_tri_glob_code, ascending=False)
+                                .head(nb_top)
+                                .sort_values(by=ind_tri_glob_code, ascending=est_horizontal)
+                            )
+                            ordre_etabs_glob_dyn = top_df_dyn[col_etab].tolist()
+
+                            df_glob_affiche = top_df_dyn.melt(
+                                id_vars=[col_etab],
+                                value_vars=[k for k, v in labels_propres.items() if v in inds_visibles_glob],
+                                var_name="Indicateur",
+                                value_name="Montant"
+                            ).dropna()
+                            df_glob_affiche["Indicateur"] = df_glob_affiche["Indicateur"].map(labels_propres)
+                            df_glob_affiche["Texte_Valeur"] = df_glob_affiche["Montant"].apply(formater_abrege)
 
                             fig_bar_glob = px.bar(
-                                df_glob_melted, 
+                                df_glob_affiche, 
                                 x="Montant" if est_horizontal else col_etab, 
                                 y=col_etab if est_horizontal else "Montant", 
                                 color="Indicateur", 
+                                color_discrete_map=map_couleurs_comparatifs,
                                 barmode="group", 
                                 orientation='h' if est_horizontal else 'v', 
                                 title="Top National",
@@ -809,7 +1011,7 @@ if not df.empty:
                                 )
                             
                             if est_horizontal:
-                                fig_bar_glob.update_yaxes(categoryorder="array", categoryarray=ordre_etabs_glob)
+                                fig_bar_glob.update_yaxes(categoryorder="array", categoryarray=ordre_etabs_glob_dyn)
                                 fig_bar_glob.update_layout(
                                     height=min(800, 300 + (nb_top * 20)),
                                     margin=dict(r=75) if afficher_valeurs else dict(r=20)
@@ -817,7 +1019,7 @@ if not df.empty:
                                 if activer_echelle_glob and glob_min_val is not None and glob_max_val is not None:
                                     fig_bar_glob.update_xaxes(range=[glob_min_val, glob_max_val])
                             else:
-                                fig_bar_glob.update_xaxes(categoryorder="array", categoryarray=ordre_etabs_glob, tickangle=-45)
+                                fig_bar_glob.update_xaxes(categoryorder="array", categoryarray=ordre_etabs_glob_dyn, tickangle=-45)
                                 fig_bar_glob.update_layout(
                                     height=550,
                                     margin=dict(t=70) if afficher_valeurs else dict(t=50)
@@ -825,7 +1027,7 @@ if not df.empty:
                                 if activer_echelle_glob and glob_min_val is not None and glob_max_val is not None:
                                     fig_bar_glob.update_yaxes(range=[glob_min_val, glob_max_val])
                             
-                            if etab_surbrillance != "Aucune" and etab_surbrillance in df_glob_melted[col_etab].values:
+                            if etab_surbrillance != "Aucune" and etab_surbrillance in df_glob_affiche[col_etab].values:
                                 for trace in fig_bar_glob.data:
                                     coords_etab = trace.y if est_horizontal else trace.x
                                     colors = ["#E63946" if val == etab_surbrillance else trace.marker.color for val in coords_etab]
@@ -838,7 +1040,11 @@ if not df.empty:
                         st.warning("Aucune donnée disponible pour cette année.")
             else: 
                 st.info("💡 Veuillez charger un fichier de données.")
-                    
+
+##########################################################################################
+# BLOC 8
+##########################################################################################
+
             st.write("---")
             df_table = df[(df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)].copy()
             if etabs_selectionnes: 

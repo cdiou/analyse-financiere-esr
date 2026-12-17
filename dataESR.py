@@ -17,6 +17,24 @@ FICHIER_JSON = "fr-esr-operateurs-indicateurs-financiers.json"
 CONFIG_FILE = "config_etablissements.json"
 INIT_CONFIG_FILE = "config_etablissements_init.json"
 
+# --- Fonction utilitaire de formatage abrégé ---
+def formater_abrege(val, unite=""):
+    if pd.isna(val):
+        return ""
+    if unite == "%":
+        return f"{val:.1f} %".replace(".", ",")
+    if unite == "j":
+        return f"{val:.1f} j".replace(".", ",")
+    abs_val = abs(val)
+    if abs_val >= 1_000_000_000:
+        return f"{val / 1_000_000_000:.1f} Md".replace(".", ",")
+    elif abs_val >= 1_000_000:
+        return f"{val / 1_000_000:.1f} M".replace(".", ",")
+    elif abs_val >= 1_000:
+        return f"{val / 1_000:.1f} k".replace(".", ",")
+    else:
+        return f"{val:.1f}".replace(".", ",")
+
 # --- Gestion de la configuration persistante ---
 def save_config(cfg):
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
@@ -322,11 +340,9 @@ if not df.empty:
     if indicateurs_presents:
         st.subheader("📊 Sélection des indicateurs de performance")
         
-        # Récupération des indicateurs sauvegardés (en vérifiant qu'ils existent bien dans le jeu de données)
         inds_stockes = config.get("indicateurs_choisis", [])
         valeurs_par_defaut = [ind for ind in inds_stockes if ind in indicateurs_presents]
         
-        # Si la liste sauvegardée est vide (ex. première ouverture), appliquer le défaut
         if not valeurs_par_defaut and "indicateurs_choisis" not in config:
             indicateur_par_defaut = "resultat_net_comptable"
             valeurs_par_defaut = [indicateur_par_defaut] if indicateur_par_defaut in indicateurs_presents else [indicateurs_presents[0]]
@@ -420,7 +436,7 @@ if not df.empty:
             activer_echelle_sel = st.sidebar.checkbox("Ajuster l'échelle (Sélection)", value=False, key="cb_echelle_sel")
             activer_echelle_glob = st.sidebar.checkbox("Ajuster l'échelle (Top National)", value=False, key="cb_echelle_glob")
 
-            # --- Graphique Évolution Historique ---
+            # --- Graphique Évolution Historique (Courbes) ---
             st.write("---")
             st.write(f"## ⏱️ Évolution historique multilatérale ({annee_debut} - {annee_fin})")
             if etabs_selectionnes:
@@ -448,11 +464,174 @@ if not df.empty:
                     )
                     
                 st.plotly_chart(fig_line, use_container_width=True)
+
+##########################################################################################
+# BLOC 4A
+##########################################################################################
+
+                # --- Graphique Évolution Agrégée (Barres verticales) ---
+                st.write(f"### 📊 Évolution agrégée de la sélection ({annee_debut} - {annee_fin})")
+
+                col_charges_pers = next((c for c in df.columns if labels_propres.get(c) == "Charges De Personnel" or c == "charges_de_personnel"), None)
+                col_prod_enc = next((c for c in df.columns if labels_propres.get(c) == "Produits De Fonctionnement Encaissables" or c == "produits_de_fonctionnement_encaissables"), None)
+                col_tresorerie = next((c for c in df.columns if labels_propres.get(c) == "Tresorerie" or c == "tresorerie"), None)
+                col_charges_dec = next((c for c in df.columns if labels_propres.get(c) == "Charges De Fonctionnement Decaissables" or c == "charges_de_fonctionnement_decaissables"), None)
+                col_fdr = next((c for c in df.columns if labels_propres.get(c) == "Fonds De Roulement Net Global" or c == "fonds_de_roulement_net_global"), None)
+
+                liste_dfs_agg = []
+                df_agg_export = pd.DataFrame()
+
+                for ind in indicateurs_choisis:
+                    df_evt[ind] = pd.to_numeric(df_evt[ind], errors='coerce')
+                    ind_lower = ind.lower()
+
+                    # CAS 1 : Ratio Dizambourg -> (Somme Charges De Personnel / Somme Produits De Fonctionnement Encaissables) * 100
+                    if "dizambourg" in ind_lower or ("charges_de_personnel" in ind_lower and "produits" in ind_lower):
+                        if col_charges_pers and col_prod_enc:
+                            df_evt[col_charges_pers] = pd.to_numeric(df_evt[col_charges_pers], errors='coerce')
+                            df_evt[col_prod_enc] = pd.to_numeric(df_evt[col_prod_enc], errors='coerce')
+                            
+                            df_valide = df_evt.dropna(subset=[col_charges_pers, col_prod_enc]).copy()
+                            df_valide = df_valide[df_valide[col_prod_enc] > 0]
+                            df_temp = df_valide.groupby(col_annee, as_index=False)[[col_charges_pers, col_prod_enc]].sum()
+                            
+                            df_temp["Valeur_Agregee"] = (df_temp[col_charges_pers].abs() / df_temp[col_prod_enc]) * 100
+                            label_ind = f"{labels_propres[ind]} (Ratio global %)"
+                            df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(lambda x: formater_abrege(x, unite="%"))
+                            df_temp["Detail_Popup"] = df_temp.apply(
+                                lambda r: f"Total Charges de personnel : {formater_abrege(abs(r[col_charges_pers]))} €<br>Total Produits encaissables : {formater_abrege(r[col_prod_enc])} €",
+                                axis=1
+                            )
+                        else:
+                            st.error(f"⚠️ Colonnes manquantes pour Dizambourg : charges=`{col_charges_pers}`, produits=`{col_prod_enc}`.")
+                            continue
+
+                    # CAS 2 : Indicateurs en JOURS (Trésorerie en jours OU Fonds de roulement en jours)
+                    elif "jour" in ind_lower:
+                        est_treso = "tresorerie" in ind_lower
+                        col_numerateur = col_tresorerie if est_treso else col_fdr
+                        nom_numerateur = "Trésorerie" if est_treso else "Fonds de roulement net global"
+
+                        if col_numerateur and col_charges_dec:
+                            df_evt[col_numerateur] = pd.to_numeric(df_evt[col_numerateur], errors='coerce')
+                            df_evt[col_charges_dec] = pd.to_numeric(df_evt[col_charges_dec], errors='coerce')
+                            
+                            df_valide = df_evt.dropna(subset=[col_numerateur, col_charges_dec]).copy()
+                            df_valide = df_valide[df_valide[col_charges_dec] != 0]
+
+                            df_temp = df_valide.groupby(col_annee, as_index=False)[[col_numerateur, col_charges_dec]].sum()
+                            df_temp["Valeur_Agregee"] = (df_temp[col_numerateur] / df_temp[col_charges_dec].abs()) * 360
+                            label_ind = f"{labels_propres[ind]} (Global 360j)"
+                            df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(lambda x: formater_abrege(x, unite="j"))
+                            df_temp["Detail_Popup"] = df_temp.apply(
+                                lambda r: f"Total {nom_numerateur} : {formater_abrege(r[col_numerateur])} €<br>Total Charges décaissables : {formater_abrege(abs(r[col_charges_dec]))} €",
+                                axis=1
+                            )
+                        else:
+                            st.error(f"⚠️ Colonnes manquantes pour {labels_propres[ind]} : numérateur=`{col_numerateur}`, charges_dec=`{col_charges_dec}`.")
+                            continue
+
+                    # CAS 3 : Tous les autres indicateurs en somme (Résultat, CAF, Trésorerie en €, FDR en €...)
+                    else:
+                        df_temp = df_evt.groupby(col_annee, as_index=False)[ind].sum()
+                        df_temp = df_temp.rename(columns={ind: "Valeur_Agregee"})
+                        label_ind = f"{labels_propres[ind]} (Somme)"
+                        df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(formater_abrege)
+                        df_temp["Detail_Popup"] = "Somme directe de la sélection"
+
+                    df_temp["Indicateur"] = label_ind
+                    liste_dfs_agg.append(df_temp[[col_annee, "Valeur_Agregee", "Texte_Valeur", "Indicateur", "Detail_Popup"]])
+
+##########################################################################################
+# BLOC 4B
+##########################################################################################
+
+                if liste_dfs_agg:
+                    import plotly.graph_objects as go
+                    from plotly.subplots import make_subplots
+
+                    df_agg_final = pd.concat(liste_dfs_agg, ignore_index=True)
+
+                    # Préparation du tableau croisé propre pour l'export Excel
+                    df_agg_export = df_agg_final.pivot(
+                        index=col_annee, 
+                        columns="Indicateur", 
+                        values="Valeur_Agregee"
+                    ).reset_index()
+
+                    indicateurs_uniques = df_agg_final["Indicateur"].unique().tolist()
+                    types_unitaire = [
+                        any(mot in ind_nom for mot in ["Moyenne", "Ratio global", "Global"]) 
+                        for ind_nom in indicateurs_uniques
+                    ]
+                    
+                    # Vérification par type OU par écart d'échelle (> 100)
+                    max_par_ind = [
+                        df_agg_final[df_agg_final["Indicateur"] == nom]["Valeur_Agregee"].abs().max()
+                        for nom in indicateurs_uniques
+                    ]
+                    ecart_echelle = (
+                        len(max_par_ind) == 2 
+                        and min(max_par_ind) > 0 
+                        and (max(max_par_ind) / min(max_par_ind) > 100)
+                    )
+
+                    activer_double_axe = (len(indicateurs_uniques) == 2) and (
+                        (len(set(types_unitaire)) == 2) or ecart_echelle
+                    )
+
+                    # Création de la figure avec support natif du double axe Y
+                    fig_bar_agg = make_subplots(specs=[[{"secondary_y": activer_double_axe}]])
+                    couleurs_defaut = px.colors.qualitative.Plotly
+
+                    for idx, ind_nom in enumerate(indicateurs_uniques):
+                        df_sub = df_agg_final[df_agg_final["Indicateur"] == ind_nom]
+                        est_axe_secondaire = activer_double_axe and (idx == max_par_ind.index(min(max_par_ind)))
+
+                        fig_bar_agg.add_trace(
+                            go.Bar(
+                                x=df_sub[col_annee],
+                                y=df_sub["Valeur_Agregee"],
+                                name=ind_nom,
+                                offsetgroup=str(idx),
+                                marker_color=couleurs_defaut[idx % len(couleurs_defaut)],
+                                text=df_sub["Texte_Valeur"] if afficher_valeurs else None,
+                                textposition="outside" if afficher_valeurs else None,
+                                cliponaxis=False,
+                                textfont=dict(size=11),
+                                customdata=df_sub[["Texte_Valeur", "Detail_Popup"]].values,
+                                hovertemplate=(
+                                    f"<b>{ind_nom}</b><br>"
+                                    "Exercice : %{x}<br>"
+                                    "Valeur calculée : <b>%{customdata[0]}</b><br>"
+                                    "<br>%{customdata[1]}"
+                                    "<extra></extra>"
+                                )
+                            ),
+                            secondary_y=est_axe_secondaire
+                        )
+
+                    fig_bar_agg.update_layout(
+                        title="Évolution agrégée sur l'ensemble des établissements sélectionnés",
+                        barmode="group",
+                        xaxis=dict(title="Exercice", type="category"),
+                        legend=dict(title="Indicateur (Mode de calcul)"),
+                        margin=dict(t=70) if afficher_valeurs else dict(t=50)
+                    )
+
+                    if activer_double_axe:
+                        fig_bar_agg.update_yaxes(title_text="Somme (€)", secondary_y=False)
+                        fig_bar_agg.update_yaxes(title_text="Jours / Ratio (%)", secondary_y=True, showgrid=False)
+                    else:
+                        fig_bar_agg.update_yaxes(title_text="Montant / Valeur", secondary_y=False)
+
+                    st.plotly_chart(fig_bar_agg, use_container_width=True)
             else:
+                df_agg_export = pd.DataFrame()
                 st.info("💡 Sélectionnez des établissements à gauche pour tracer les courbes.")
 
 ##########################################################################################
-# BLOC 4
+# BLOC 5
 ##########################################################################################
 
             st.write("---")
@@ -539,22 +718,8 @@ if not df.empty:
                     glob_max_val = st.sidebar.number_input("Max (Top National) :", value=def_max_glob, step=pas_glob, key="num_max_glob")
 
 ##########################################################################################
-# BLOC 5
+# BLOC 6
 ##########################################################################################
-
-                # Fonction de formatage abrégé avec 1 décimale (ex: "44,2 M", "850,4 k", "12,0")
-                def formater_abrege(val):
-                    if pd.isna(val):
-                        return ""
-                    abs_val = abs(val)
-                    if abs_val >= 1_000_000_000:
-                        return f"{val / 1_000_000_000:.1f} Md".replace(".", ",")
-                    elif abs_val >= 1_000_000:
-                        return f"{val / 1_000_000:.1f} M".replace(".", ",")
-                    elif abs_val >= 1_000:
-                        return f"{val / 1_000:.1f} k".replace(".", ",")
-                    else:
-                        return f"{val:.1f}".replace(".", ",")
 
                 # --- Affichage des graphiques ---
                 if est_horizontal:
@@ -682,22 +847,35 @@ if not df.empty:
                 buffer = io.BytesIO()
                 with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
                     df_table.to_excel(writer, index=False, sheet_name='Données Filtrées')
+                    if not df_agg_export.empty:
+                        df_agg_export.to_excel(writer, index=False, sheet_name='Évolution Agrégée')
                 buffer.seek(0)
                 st.download_button(
-                    label="📥 Télécharger la sélection actuelle au format Excel", 
+                    label="📥 Télécharger les données (détaillées + agrégées) au format Excel", 
                     data=buffer, 
                     file_name="indicateurs_financiers_filtres.xlsx", 
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 )
             except ImportError:
                 st.warning("⚠️ Module openpyxl manquant pour Excel. Téléchargement CSV disponible ci-dessous :")
-                csv_data = df_table.to_csv(index=False).encode('utf-8')
-                st.download_button(
-                    label="📥 Télécharger au format CSV",
-                    data=csv_data,
-                    file_name="indicateurs_financiers_filtres.csv",
-                    mime="text/csv"
-                )
+                col_dl1, col_dl2 = st.columns(2)
+                with col_dl1:
+                    csv_data = df_table.to_csv(index=False).encode('utf-8')
+                    st.download_button(
+                        label="📥 Télécharger les données détaillées (CSV)",
+                        data=csv_data,
+                        file_name="indicateurs_financiers_filtres.csv",
+                        mime="text/csv"
+                    )
+                if not df_agg_export.empty:
+                    with col_dl2:
+                        csv_agg = df_agg_export.to_csv(index=False).encode('utf-8')
+                        st.download_button(
+                            label="📥 Télécharger l'évolution agrégée (CSV)",
+                            data=csv_agg,
+                            file_name="evolution_agregee.csv",
+                            mime="text/csv"
+                        )
                 
             with st.expander("👀 Explorer la table brute des données"):
                 df_table[col_annee] = df_table[col_annee].astype(str)
@@ -706,3 +884,4 @@ if not df.empty:
         st.warning("Aucun indicateur trouvé.")
 else: 
     st.error("Le fichier de données est vide ou introuvable.")
+

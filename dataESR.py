@@ -36,6 +36,15 @@ def formater_abrege(val, unite=""):
         return f"{val:.1f}".replace(".", ",")
 
 # --- Gestion de la configuration persistante ---
+DEFAULT_EXPANDERS = {
+    "exp_gestion_listes": False,
+    "exp_alliances": True,
+    "exp_groupes": False,
+    "exp_typologies": False,
+    "exp_periode": True,
+    "exp_options_graph": False
+}
+
 def save_config(cfg):
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -53,6 +62,8 @@ def ensure_config_defaults(data):
         data["afficher_valeurs"] = False
     if "indicateurs_choisis" not in data:
         data["indicateurs_choisis"] = ["resultat_net_comptable"]
+    if "expanders" not in data:
+        data["expanders"] = DEFAULT_EXPANDERS.copy()
     return data
 
 def load_config():
@@ -85,12 +96,51 @@ def load_config():
         "top_univ_seulement": True,
         "orientation_barres": "Horizontale",
         "afficher_valeurs": False,
-        "indicateurs_choisis": ["resultat_net_comptable"]
+        "indicateurs_choisis": ["resultat_net_comptable"],
+        "expanders": DEFAULT_EXPANDERS.copy()
     }
     save_config(fallback)
     return fallback
 
 config = load_config()
+
+def section_toggle_persistante(label, exp_key):
+    etat_fichier = config.get("expanders", {}).get(
+        exp_key, DEFAULT_EXPANDERS.get(exp_key, False)
+    )
+    
+    def on_toggle_change():
+        nouvel_etat = st.session_state[exp_key]
+        if "expanders" not in config:
+            config["expanders"] = DEFAULT_EXPANDERS.copy()
+        config["expanders"][exp_key] = nouvel_etat
+        save_config(config)
+
+        # À l'ouverture d'un bloc, on recharge toutes ses options sauvegardées depuis le JSON
+        if nouvel_etat:
+            cfg_fraiche = load_config()
+            
+            # 1. Cases à cocher d'alliances, groupes et typologies
+            for cb_k, cb_val in cfg_fraiche.get("checkboxes", {}).items():
+                st.session_state[cb_k] = cb_val
+                
+            # 2. Période d'analyse
+            periode = cfg_fraiche.get("periode_analyse")
+            if isinstance(periode, list) and len(periode) == 2:
+                st.session_state["slider_periode"] = (periode[0], periode[1])
+                
+            # 3. Options des graphiques comparatifs
+            st.session_state["radio_orientation"] = cfg_fraiche.get("orientation_barres", "Horizontale")
+            st.session_state["cb_afficher_valeurs"] = cfg_fraiche.get("afficher_valeurs", False)
+            st.session_state["slider_nb_top"] = cfg_fraiche.get("nb_top", 15)
+            st.session_state["cb_top_univ"] = cfg_fraiche.get("top_univ_seulement", True)
+
+    return st.sidebar.toggle(
+        f"**{label}**",
+        value=etat_fichier,
+        key=exp_key,
+        on_change=on_toggle_change
+    )
 
 # --- Chargement des données ---
 @st.cache_data
@@ -115,25 +165,27 @@ def load_api_json_local(mtime):
 file_mtime = os.path.getmtime(FICHIER_JSON) if os.path.exists(FICHIER_JSON) else 0
 df = load_api_json_local(file_mtime).copy()
 
-# --- Récupération des dates de mise à jour (données et code) ---
+# --- Récupération et affichage sur une ligne des dates de mise à jour ---
 info_donnees = (
     f"📅 **Dernière mise à jour des données :** {datetime.fromtimestamp(file_mtime).strftime('%d/%m/%Y à %H:%M')}"
     if os.path.exists(FICHIER_JSON)
     else "📅 **Aucun fichier de données chargé actuellement**"
 )
+
 info_code = (
-    f"🛠️ **Dernière mise à jour du script :** {datetime.fromtimestamp(os.path.getmtime(__file__)).strftime('%d/%m/%Y à %H:%M')}"
+    f"🛠️ **Dernière mise à jour du code :** {datetime.fromtimestamp(os.path.getmtime(__file__)).strftime('%d/%m/%Y à %H:%M')}"
     if os.path.exists(__file__)
     else ""
 )
-# Affichage côte à côte sur une même ligne
+
 st.write(f"{info_donnees} &nbsp;&nbsp;|&nbsp;&nbsp; {info_code}" if info_code else info_donnees)
+
 if not os.path.exists(FICHIER_JSON):
     st.info("👋 Bienvenue ! Veuillez glisser le fichier de données dans la barre latérale pour initialiser l'application.")
 
 # --- Barre latérale : Upload ---
 st.sidebar.header("🔄 Mise à jour du fichier")
-url_ministere = "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-operateurs-indicateurs-financiers/exports/json/"
+url_ministere = "https://enseignementsup-recherche.gouv.fr"
 st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_ministere)
 fichier_uploade = st.sidebar.file_uploader("2. Glissez le fichier JSON reçu ici :", type=["json"])
 
@@ -148,10 +200,8 @@ if fichier_uploade is not None:
     except Exception as e:
         st.sidebar.error(f"Fichier JSON invalide : {e}")
 
-st.sidebar.markdown("---")
-
 ##########################################################################################
-# BLOC 2
+# BLOC 2A
 ##########################################################################################
 
 if not df.empty:
@@ -166,51 +216,57 @@ if not df.empty:
     # --- Filtres et Paramètres ---
     st.sidebar.header("🎯 Filtres et Paramètres")
 
-    with st.sidebar.expander("🛠️ Gérer les listes d'établissements", expanded=False):
-        st.caption("Modifiez les listes ci-dessous. Les changements seront mémorisés d'une session à l'autre.")
+    if section_toggle_persistante("🛠️ Gérer les listes d'établissements", "exp_gestion_listes"):
+        st.sidebar.caption("Modifiez les listes ci-dessous. Les changements seront mémorisés d'une session à l'autre.")
         
-        if st.button("🔄 Recharger la liste d'établissements par défaut", type="secondary"):
+        if st.sidebar.button("🔄 Recharger la liste d'établissements par défaut", type="secondary"):
             if os.path.exists(INIT_CONFIG_FILE):
                 try:
                     with open(INIT_CONFIG_FILE, "r", encoding="utf-8") as f:
                         init_data = json.load(f)
                     init_data = ensure_config_defaults(init_data)
                     save_config(init_data)
-                    config = init_data
-                    st.success("Listes par défaut rechargées !")
+                    for k in DEFAULT_EXPANDERS.keys():
+                        if k in st.session_state:
+                            del st.session_state[k]
+                    st.sidebar.success("Listes et configuration par défaut rechargées !")
                     st.rerun()
                 except Exception as e:
-                    st.error(f"Erreur lors du rechargement : {e}")
+                    st.sidebar.error(f"Erreur lors du rechargement : {e}")
             else:
-                st.error(f"Fichier {INIT_CONFIG_FILE} introuvable.")
+                st.sidebar.error(f"Fichier {INIT_CONFIG_FILE} introuvable.")
                 
-        st.markdown("---")
+        #st.sidebar.markdown("---")
         
-        st.subheader("Alliances")
-        cfg_udice = st.multiselect("Udice", liste_etab, default=config["alliances"].get("udice", []))
-        cfg_init = st.multiselect("L'Initiative", liste_etab, default=config["alliances"].get("initiative", []))
-        cfg_auref = st.multiselect("Auref", liste_etab, default=config["alliances"].get("auref", []))
-        cfg_anvpca = st.multiselect("ANVPCA", liste_etab, default=config["alliances"].get("anvpca", []))
+        st.sidebar.subheader("Alliances")
+        cfg_udice = st.sidebar.multiselect("Udice", liste_etab, default=config["alliances"].get("udice", []))
+        cfg_init = st.sidebar.multiselect("L'Initiative", liste_etab, default=config["alliances"].get("initiative", []))
+        cfg_auref = st.sidebar.multiselect("Auref", liste_etab, default=config["alliances"].get("auref", []))
+        cfg_anvpca = st.sidebar.multiselect("ANVPCA", liste_etab, default=config["alliances"].get("anvpca", []))
         
-        st.subheader("Groupes (Code Éduc.)")
-        cfg_sup = st.multiselect("Groupe Supérieur", liste_etab, default=config["groupes"].get("superieur", []))
-        cfg_g1 = st.multiselect("Groupe I", liste_etab, default=config["groupes"].get("groupe_1", []))
-        cfg_g2 = st.multiselect("Groupe II", liste_etab, default=config["groupes"].get("groupe_2", []))
+        st.sidebar.subheader("Groupes (Code Éduc.)")
+        cfg_sup = st.sidebar.multiselect("Groupe Supérieur", liste_etab, default=config["groupes"].get("superieur", []))
+        cfg_g1 = st.sidebar.multiselect("Groupe I", liste_etab, default=config["groupes"].get("groupe_1", []))
+        cfg_g2 = st.sidebar.multiselect("Groupe II", liste_etab, default=config["groupes"].get("groupe_2", []))
         
-        st.subheader("Typologies")
-        cfg_sante = st.multiselect("Avec santé", liste_etab, default=config["typologies"].get("avec_sante", []))
-        cfg_sans = st.multiselect("Sans santé", liste_etab, default=config["typologies"].get("sans_sante", []))
-        cfg_sci = st.multiselect("Scientifique/Médicale", liste_etab, default=config["typologies"].get("sciences_med", []))
-        cfg_droit = st.multiselect("Droit et économie", liste_etab, default=config["typologies"].get("droit_eco", []))
-        cfg_lettres = st.multiselect("Lettres et SHS", liste_etab, default=config["typologies"].get("lettres_shs", []))
+        st.sidebar.subheader("Typologies")
+        cfg_sante = st.sidebar.multiselect("Avec santé", liste_etab, default=config["typologies"].get("avec_sante", []))
+        cfg_sans = st.sidebar.multiselect("Sans santé", liste_etab, default=config["typologies"].get("sans_sante", []))
+        cfg_sci = st.sidebar.multiselect("Scientifique/Médicale", liste_etab, default=config["typologies"].get("sciences_med", []))
+        cfg_droit = st.sidebar.multiselect("Droit et économie", liste_etab, default=config["typologies"].get("droit_eco", []))
+        cfg_lettres = st.sidebar.multiselect("Lettres et SHS", liste_etab, default=config["typologies"].get("lettres_shs", []))
         
-        if st.button("💾 Enregistrer ces listes", type="primary"):
+        if st.sidebar.button("💾 Enregistrer ces listes", type="primary"):
             config["alliances"] = {"udice": cfg_udice, "initiative": cfg_init, "auref": cfg_auref, "anvpca": cfg_anvpca}
             config["groupes"] = {"superieur": cfg_sup, "groupe_1": cfg_g1, "groupe_2": cfg_g2}
             config["typologies"] = {"avec_sante": cfg_sante, "sans_sante": cfg_sans, "sciences_med": cfg_sci, "droit_eco": cfg_droit, "lettres_shs": cfg_lettres}
             save_config(config)
-            st.success("Listes mises à jour et sauvegardées !")
+            st.sidebar.success("Listes mises à jour et sauvegardées !")
             st.rerun()
+
+##########################################################################################
+# BLOC 2B
+##########################################################################################
 
     if "multiselect_etabs" not in st.session_state:
         st.session_state["multiselect_etabs"] = []
@@ -244,9 +300,10 @@ if not df.empty:
         
         groupes_coches = set()
         current_cb_state = {}
+        cb_sauvegardees = config.get("checkboxes", {})
         
         for key, items in mapping.items():
-            val = st.session_state.get(key, False)
+            val = st.session_state[key] if key in st.session_state else cb_sauvegardees.get(key, False)
             current_cb_state[key] = val
             if val:
                 groupes_coches.update(items)
@@ -257,29 +314,39 @@ if not df.empty:
         config["checkboxes"] = current_cb_state
         save_config(config)
 
-    if not st.session_state["multiselect_etabs"] and any(st.session_state.get(k, False) for k in checkbox_keys):
+    if not st.session_state["multiselect_etabs"] and any(saved_cb.get(k, False) for k in checkbox_keys):
         update_selection_from_checkboxes()
 
-    st.sidebar.subheader("🚀 Alliances d'universités")
-    st.sidebar.checkbox("🎓 Alliance Udice", key="cb_udice", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("✨ Alliance L'Initiative", key="cb_init", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("🏫 Alliance Auref", key="cb_auref", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("🤝 ANVPCA", key="cb_anvpca", on_change=update_selection_from_checkboxes)
+    if section_toggle_persistante("🚀 Alliances d'universités", "exp_alliances"):
+        cb_actuelles = config.get("checkboxes", {})
+        for k in ["cb_udice", "cb_init", "cb_auref", "cb_anvpca"]:
+            if k not in st.session_state:
+                st.session_state[k] = cb_actuelles.get(k, False)
+        st.sidebar.checkbox("🎓 Alliance Udice", key="cb_udice", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("✨ Alliance L'Initiative", key="cb_init", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("🏫 Alliance Auref", key="cb_auref", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("🤝 ANVPCA", key="cb_anvpca", on_change=update_selection_from_checkboxes)
         
-    st.sidebar.subheader("🏛️ Groupes - Code de l'éducation")
-    st.sidebar.checkbox("💎 Groupe Supérieur", key="cb_sup", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("🏢 Groupe I", key="cb_g1", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("🏫 Groupe II", key="cb_g2", on_change=update_selection_from_checkboxes)
+    if section_toggle_persistante("🏛️ Groupes - Code de l'éducation", "exp_groupes"):
+        cb_actuelles = config.get("checkboxes", {})
+        for k in ["cb_sup", "cb_g1", "cb_g2"]:
+            if k not in st.session_state:
+                st.session_state[k] = cb_actuelles.get(k, False)
+        st.sidebar.checkbox("💎 Groupe Supérieur", key="cb_sup", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("🏢 Groupe I", key="cb_g1", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("🏫 Groupe II", key="cb_g2", on_change=update_selection_from_checkboxes)
 
-    st.sidebar.subheader("🧬 Typologie des établissements")
-    st.sidebar.checkbox("🩺 Pluridisciplinaire avec santé", key="cb_sante", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("🍃 Pluridisciplinaire sans santé", key="cb_sans", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("🔬 Scientifique et/ou médicale", key="cb_sci", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("⚖️ Tertiaire - Droit et économie", key="cb_droit", on_change=update_selection_from_checkboxes)
-    st.sidebar.checkbox("📚 Tertiaire - Lettres et SHS", key="cb_lettres", on_change=update_selection_from_checkboxes)
+    if section_toggle_persistante("🧬 Typologie des établissements", "exp_typologies"):
+        cb_actuelles = config.get("checkboxes", {})
+        for k in ["cb_sante", "cb_sans", "cb_sci", "cb_droit", "cb_lettres"]:
+            if k not in st.session_state:
+                st.session_state[k] = cb_actuelles.get(k, False)
+        st.sidebar.checkbox("🩺 Pluridisciplinaire avec santé", key="cb_sante", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("🍃 Pluridisciplinaire sans santé", key="cb_sans", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("🔬 Scientifique et/ou médicale", key="cb_sci", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("⚖️ Tertiaire - Droit et économie", key="cb_droit", on_change=update_selection_from_checkboxes)
+        st.sidebar.checkbox("📚 Tertiaire - Lettres et SHS", key="cb_lettres", on_change=update_selection_from_checkboxes)
 
-    st.sidebar.markdown("---")
-    
     etabs_selectionnes = st.sidebar.multiselect(
         "Sélection manuelle / ajustement :", 
         options=liste_etab, 
@@ -304,10 +371,7 @@ if not df.empty:
         config["etab_mis_en_evidence"] = etab_surbrillance
         save_config(config)
     
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("📅 Période d'analyse")
     min_annee, max_annee = int(df[col_annee].min()), int(df[col_annee].max())
-    
     periode_stockee = config.get("periode_analyse")
     if periode_stockee and isinstance(periode_stockee, list) and len(periode_stockee) == 2:
         val_debut = max(min_annee, min(max_annee, periode_stockee[0]))
@@ -316,25 +380,30 @@ if not df.empty:
     else:
         default_periode = (min_annee, max_annee)
 
-    intervalle_annees = st.sidebar.slider(
-        "Sélectionner l'intervalle d'années :", 
-        min_value=min_annee, 
-        max_value=max_annee, 
-        value=default_periode, 
-        step=1,
-        key="slider_periode"
-    )
-    annee_debut, annee_fin = intervalle_annees
+    if section_toggle_persistante("📅 Période d'analyse", "exp_periode"):
+        intervalle_annees = st.sidebar.slider(
+            "Sélectionner l'intervalle d'années :", 
+            min_value=min_annee, 
+            max_value=max_annee, 
+            value=default_periode, 
+            step=1,
+            key="slider_periode"
+        )
+        annee_debut, annee_fin = intervalle_annees
 
-    if [annee_debut, annee_fin] != config.get("periode_analyse"):
-        config["periode_analyse"] = [annee_debut, annee_fin]
-        save_config(config)
+        if [annee_debut, annee_fin] != config.get("periode_analyse"):
+            config["periode_analyse"] = [annee_debut, annee_fin]
+            save_config(config)
 
-    liste_annees_filtrees = sorted([a for a in df[col_annee].unique() if annee_debut <= a <= annee_fin], reverse=True)
-    options_selectbox = [str(a) for a in liste_annees_filtrees]
-    if not options_selectbox: 
-        options_selectbox = [str(a) for a in sorted(df[col_annee].unique(), reverse=True)]
-    annee_selectionnee = st.sidebar.selectbox("Exercice cible pour les comparatifs bas :", options=options_selectbox, index=0 if options_selectbox else None)
+        liste_annees_filtrees = sorted([a for a in df[col_annee].unique() if annee_debut <= a <= annee_fin], reverse=True)
+        options_selectbox = [str(a) for a in liste_annees_filtrees]
+        if not options_selectbox: 
+            options_selectbox = [str(a) for a in sorted(df[col_annee].unique(), reverse=True)]
+        annee_selectionnee = st.sidebar.selectbox("Exercice cible pour les comparatifs bas :", options=options_selectbox, index=0 if options_selectbox else None)
+    else:
+        annee_debut, annee_fin = default_periode
+        liste_annees_filtrees = sorted([a for a in df[col_annee].unique() if annee_debut <= a <= annee_fin], reverse=True)
+        annee_selectionnee = str(liste_annees_filtrees[0]) if liste_annees_filtrees else str(max_annee)
 
 ##########################################################################################
 # BLOC 3
@@ -373,77 +442,87 @@ if not df.empty:
         elif len(indicateurs_choisis) > 2:
             st.error("❌ Limitez votre sélection à deux indicateurs maximum.")
         else:
-            # --- Options de la barre latérale ---
-            st.sidebar.markdown("---")
-            st.sidebar.subheader("⚙️ Options des graphiques comparatifs")
-
-            orientation_choix = st.sidebar.radio(
-                "Orientation des barres :",
-                options=["Horizontale", "Verticale"],
-                index=0 if config.get("orientation_barres", "Horizontale") == "Horizontale" else 1,
-                horizontal=True,
-                key="radio_orientation"
-            )
-            if orientation_choix != config.get("orientation_barres"):
-                config["orientation_barres"] = orientation_choix
-                save_config(config)
-
-            afficher_valeurs = st.sidebar.checkbox(
-                "Afficher les valeurs sur les barres",
-                value=config.get("afficher_valeurs", False),
-                key="cb_afficher_valeurs"
-            )
-            if afficher_valeurs != config.get("afficher_valeurs"):
-                config["afficher_valeurs"] = afficher_valeurs
-                save_config(config)
-
-            nb_top = st.sidebar.slider(
-                "Taille du Top National :", 
-                min_value=5, 
-                max_value=100, 
-                value=config.get("nb_top", 15), 
-                step=5,
-                key="slider_nb_top"
-            )
-            if nb_top != config.get("nb_top"):
-                config["nb_top"] = nb_top
-                save_config(config)
-
-            top_univ_seulement = st.sidebar.checkbox(
-                "Ne comparer qu'aux universités", 
-                value=config.get("top_univ_seulement", True),
-                key="cb_top_univ"
-            )
-            if top_univ_seulement != config.get("top_univ_seulement"):
-                config["top_univ_seulement"] = top_univ_seulement
-                save_config(config)
-
-            # --- Échelle axe Y (Évolution historique) ---
-            st.sidebar.markdown("#### 📐 Échelle axe Y (Évolution)")
-            activer_echelle_perso = st.sidebar.checkbox("Ajuster l'échelle (Évolution)", value=False, key="cb_echelle_evt")
-            
+            # --- Options de la barre latérale (pilotées par toggle persistant) ---
+            orientation_choix = config.get("orientation_barres", "Horizontale")
+            afficher_valeurs = config.get("afficher_valeurs", False)
+            nb_top = config.get("nb_top", 15)
+            top_univ_seulement = config.get("top_univ_seulement", True)
+            activer_echelle_perso = False
             y_min_val, y_max_val = None, None
-            if activer_echelle_perso:
-                df_echantillon_evt = df[
-                    (df[col_etab].isin(etabs_selectionnes)) & 
-                    (df[col_annee] >= annee_debut) & 
-                    (df[col_annee] <= annee_fin)
-                ] if etabs_selectionnes else df[(df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)]
-                
-                vals_evt = df_echantillon_evt[indicateurs_choisis].values.flatten()
-                vals_evt = vals_evt[~pd.isna(vals_evt)]
-                if len(vals_evt) > 0:
-                    def_min_evt = float(vals_evt.min())
-                    def_max_evt = float(vals_evt.max())
-                    pas_evt = (def_max_evt - def_min_evt) / 20 if def_max_evt != def_min_evt else 100.0
-                    
-                    y_min_val = st.sidebar.number_input("Min axe Y (Évolution) :", value=def_min_evt, step=pas_evt, key="num_min_evt")
-                    y_max_val = st.sidebar.number_input("Max axe Y (Évolution) :", value=def_max_evt, step=pas_evt, key="num_max_evt")
+            activer_echelle_sel = False
+            activer_echelle_glob = False
 
-            # --- Cases à cocher des échelles indépendantes (Comparatifs) ---
-            st.sidebar.markdown("#### 📏 Échelles (Comparatifs)")
-            activer_echelle_sel = st.sidebar.checkbox("Ajuster l'échelle (Sélection)", value=False, key="cb_echelle_sel")
-            activer_echelle_glob = st.sidebar.checkbox("Ajuster l'échelle (Top National)", value=False, key="cb_echelle_glob")
+            if section_toggle_persistante("⚙️ Options des graphiques comparatifs", "exp_options_graph"):
+                orientation_choix = st.sidebar.radio(
+                    "Orientation des barres :",
+                    options=["Horizontale", "Verticale"],
+                    index=0 if orientation_choix == "Horizontale" else 1,
+                    horizontal=True,
+                    key="radio_orientation"
+                )
+                if orientation_choix != config.get("orientation_barres"):
+                    config["orientation_barres"] = orientation_choix
+                    save_config(config)
+
+                afficher_valeurs = st.sidebar.checkbox(
+                    "Afficher les valeurs sur les barres",
+                    value=afficher_valeurs,
+                    key="cb_afficher_valeurs"
+                )
+                if afficher_valeurs != config.get("afficher_valeurs"):
+                    config["afficher_valeurs"] = afficher_valeurs
+                    save_config(config)
+
+                nb_top = st.sidebar.slider(
+                    "Taille du Top National :", 
+                    min_value=5, 
+                    max_value=100, 
+                    value=nb_top, 
+                    step=5,
+                    key="slider_nb_top"
+                )
+                if nb_top != config.get("nb_top"):
+                    config["nb_top"] = nb_top
+                    save_config(config)
+
+                top_univ_seulement = st.sidebar.checkbox(
+                    "Ne comparer qu'aux universités", 
+                    value=top_univ_seulement,
+                    key="cb_top_univ"
+                )
+                if top_univ_seulement != config.get("top_univ_seulement"):
+                    config["top_univ_seulement"] = top_univ_seulement
+                    save_config(config)
+
+                # --- Échelle axe Y (Évolution historique) ---
+                st.sidebar.markdown("#### 📐 Échelle axe Y (Évolution)")
+                activer_echelle_perso = st.sidebar.checkbox("Ajuster l'échelle (Évolution)", value=False, key="cb_echelle_evt")
+                
+                if activer_echelle_perso:
+                    df_echantillon_evt = df[
+                        (df[col_etab].isin(etabs_selectionnes)) & 
+                        (df[col_annee] >= annee_debut) & 
+                        (df[col_annee] <= annee_fin)
+                    ] if etabs_selectionnes else df[(df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)]
+                    
+                    vals_evt = df_echantillon_evt[indicateurs_choisis].values.flatten()
+                    vals_evt = vals_evt[~pd.isna(vals_evt)]
+                    if len(vals_evt) > 0:
+                        def_min_evt = float(vals_evt.min())
+                        def_max_evt = float(vals_evt.max())
+                        pas_evt = (def_max_evt - def_min_evt) / 20 if def_max_evt != def_min_evt else 100.0
+                        
+                        y_min_val = st.sidebar.number_input("Min axe Y (Évolution) :", value=def_min_evt, step=pas_evt, key="num_min_evt")
+                        y_max_val = st.sidebar.number_input("Max axe Y (Évolution) :", value=def_max_evt, step=pas_evt, key="num_max_evt")
+
+                # --- Cases à cocher des échelles indépendantes (Comparatifs) ---
+                st.sidebar.markdown("#### 📏 Échelles (Comparatifs)")
+                activer_echelle_sel = st.sidebar.checkbox("Ajuster l'échelle (Sélection)", value=False, key="cb_echelle_sel")
+                activer_echelle_glob = st.sidebar.checkbox("Ajuster l'échelle (Top National)", value=False, key="cb_echelle_glob")
+
+##########################################################################################
+# BLOC 4
+##########################################################################################
 
             # --- Graphique Évolution Historique (Courbes avec cases à cocher et double axe Y) ---
             st.write("---")
@@ -456,21 +535,19 @@ if not df.empty:
                 df_evt = df[(df[col_etab].isin(etabs_selectionnes)) & (df[col_annee] >= annee_debut) & (df[col_annee] <= annee_fin)].sort_values(by=[col_etab, col_annee])
                 df_evt[col_annee] = df_evt[col_annee].astype(str)
 
-                # Cases à cocher au-dessus du graphique pour filtrer les courbes affichées (empilées verticalement)
+                # Cases à cocher empilées verticalement au-dessus du graphique
                 indicateurs_affiches_evt = []
                 if len(indicateurs_choisis) == 2:
-                    st.caption(f"#### 👁️ Courbes à afficher sur ce graphique :")
+                    st.caption(f"##### 👁️ Courbes à afficher sur ce graphique :")
                     for ind in indicateurs_choisis:
                         if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_evt_{ind}"):
                             indicateurs_affiches_evt.append(ind)
                 else:
                     indicateurs_affiches_evt = list(indicateurs_choisis)
 
-
                 if not indicateurs_affiches_evt:
                     st.info("💡 Cochez au moins un indicateur ci-dessus pour afficher les courbes.")
                 else:
-                    # Détection de la nécessité d'un double axe Y (uniquement si 2 indicateurs sont cochés)
                     activer_double_axe_evt = False
                     ind_axe_sec = None
 
@@ -498,7 +575,6 @@ if not df.empty:
                     fig_line = make_subplots(specs=[[{"secondary_y": activer_double_axe_evt}]])
                     palette_couleurs = px.colors.qualitative.Plotly
 
-                    # Cas 1 : Un seul établissement sélectionné (une couleur par indicateur)
                     if len(etabs_selectionnes) == 1:
                         etab_unique = etabs_selectionnes[0]
                         for idx_ind, ind in enumerate(indicateurs_affiches_evt):
@@ -520,7 +596,6 @@ if not df.empty:
                             )
                         titre_line = f"Suivi annuel pour {etab_unique}"
 
-                    # Cas 2 : Plusieurs établissements sélectionnés (une couleur par établissement, trait plein/pointillé par indicateur)
                     else:
                         etabs_ordonnes = sorted(df_evt[col_etab].unique())
                         for idx_etab, etab in enumerate(etabs_ordonnes):
@@ -581,9 +656,8 @@ if not df.empty:
 
                     st.plotly_chart(fig_line, use_container_width=True)
 
-
 ##########################################################################################
-# BLOC 4
+# BLOC 5
 ##########################################################################################
 
                 # --- Graphique Évolution Agrégée (Barres verticales) ---
@@ -592,7 +666,7 @@ if not df.empty:
                 # Cases à cocher empilées verticalement au-dessus du graphique en barres
                 indicateurs_affiches_agg = []
                 if len(indicateurs_choisis) == 2:
-                    st.caption(f"#### 👁️ Barres à afficher sur ce graphique :")
+                    st.caption(f"##### 👁️ Barres à afficher sur ce graphique :")
                     for ind in indicateurs_choisis:
                         if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_agg_{ind}"):
                             indicateurs_affiches_agg.append(ind)
@@ -673,7 +747,7 @@ if not df.empty:
                         liste_dfs_agg.append(df_temp[[col_annee, "Valeur_Agregee", "Texte_Valeur", "Indicateur", "Detail_Popup"]])
 
 ##########################################################################################
-# BLOC 5
+# BLOC 6
 ##########################################################################################
 
                 if liste_dfs_agg:
@@ -770,7 +844,7 @@ if not df.empty:
                 st.info("💡 Sélectionnez des établissements à gauche pour tracer les courbes.")
 
 ##########################################################################################
-# BLOC 6
+# BLOC 7
 ##########################################################################################
 
             st.write("---")
@@ -857,7 +931,7 @@ if not df.empty:
                     glob_max_val = st.sidebar.number_input("Max (Top National) :", value=def_max_glob, step=pas_glob, key="num_max_glob")
 
 ##########################################################################################
-# BLOC 7A
+# BLOC 8
 ##########################################################################################
 
                 # --- Palette fixe pour conserver les mêmes couleurs même si une case est décochée ---
@@ -880,7 +954,7 @@ if not df.empty:
                         # Cases à cocher empilées verticalement pour le graphique Sélection
                         inds_visibles_sel = []
                         if len(indicateurs_choisis) == 2:
-                            st.caption("👁️ Barres à afficher sur ce graphique :")
+                            st.caption(f"##### 👁️ Barres à afficher sur ce graphique :")
                             for ind in indicateurs_choisis:
                                 if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_sel_{ind}"):
                                     inds_visibles_sel.append(labels_propres[ind])
@@ -951,7 +1025,7 @@ if not df.empty:
                         st.info("💡 Sélectionnez des établissements.")
 
 ##########################################################################################
-# BLOC 7B
+# BLOC 9
 ##########################################################################################
 
                 with graphe_col2:
@@ -960,7 +1034,7 @@ if not df.empty:
                         # Cases à cocher empilées verticalement pour le graphique Top National
                         inds_visibles_glob = []
                         if len(indicateurs_choisis) == 2:
-                            st.caption("👁️ Barres à afficher sur ce graphique :")
+                            st.caption(f"##### 👁️ Barres à afficher sur ce graphique :")
                             for ind in indicateurs_choisis:
                                 if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_glob_{ind}"):
                                     inds_visibles_glob.append(labels_propres[ind])
@@ -1042,7 +1116,7 @@ if not df.empty:
                 st.info("💡 Veuillez charger un fichier de données.")
 
 ##########################################################################################
-# BLOC 8
+# BLOC 10
 ##########################################################################################
 
             st.write("---")

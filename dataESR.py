@@ -605,11 +605,12 @@ if not df.empty:
 
                     indicateurs_affiches_evt = []
                     if len(indicateurs_choisis) == 2:
-                        cols_cb_ev = st.columns(2)
+                        cols_cb_ev = st.columns([1.2, 1.2, 3])
                         for i_cb, ind in enumerate(indicateurs_choisis):
                             with cols_cb_ev[i_cb]:
                                 if st.checkbox(f"👁️ {labels_propres[ind]}", value=True, key=f"cb_vis_evt_{ind}"):
                                     indicateurs_affiches_evt.append(ind)
+                                    
                     else:
                         indicateurs_affiches_evt = list(indicateurs_choisis)
 
@@ -741,7 +742,7 @@ if not df.empty:
 
                     indicateurs_affiches_agg = []
                     if len(indicateurs_choisis) == 2:
-                        cols_cb_agg = st.columns(2)
+                        cols_cb_agg = st.columns([1.2, 1.2, 3])
                         for i_cb, ind in enumerate(indicateurs_choisis):
                             with cols_cb_agg[i_cb]:
                                 if st.checkbox(f"👁️ {labels_propres[ind]}", value=True, key=f"cb_vis_agg_{ind}"):
@@ -1055,7 +1056,7 @@ if not df.empty:
                         if etabs_selectionnes:
                             inds_visibles_sel = []
                             if len(indicateurs_choisis) == 2:
-                                c_s1, c_s2 = st.columns(2)
+                                c_s1, c_s2, _ = st.columns([1.2, 1.2, 3])
                                 for i_s, ind in enumerate(indicateurs_choisis):
                                     with (c_s1 if i_s == 0 else c_s2):
                                         if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_sel_{ind}"):
@@ -1135,7 +1136,7 @@ if not df.empty:
                         if not df_global_clean.empty:
                             inds_visibles_glob = []
                             if len(indicateurs_choisis) == 2:
-                                c_g1, c_g2 = st.columns(2)
+                                c_g1, c_g2, _ = st.columns([1.2, 1.2, 3])
                                 for i_g, ind in enumerate(indicateurs_choisis):
                                     with (c_g1 if i_g == 0 else c_g2):
                                         if st.checkbox(labels_propres[ind], value=True, key=f"cb_vis_glob_{ind}"):

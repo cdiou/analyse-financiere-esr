@@ -37,6 +37,7 @@ def formater_abrege(val, unite=""):
 
 # --- Gestion de la configuration persistante ---
 DEFAULT_EXPANDERS = {
+    "exp_maj_fichier": False,
     "exp_gestion_listes": False,
     "exp_alliances": True,
     "exp_groupes": False,
@@ -64,6 +65,10 @@ def ensure_config_defaults(data):
         data["indicateurs_choisis"] = ["resultat_net_comptable"]
     if "expanders" not in data:
         data["expanders"] = DEFAULT_EXPANDERS.copy()
+    else:
+        for k_def, v_def in DEFAULT_EXPANDERS.items():
+            if k_def not in data["expanders"]:
+                data["expanders"][k_def] = v_def
     return data
 
 def load_config():
@@ -173,7 +178,7 @@ info_donnees = (
 )
 
 info_code = (
-    f"🛠️ **Dernière mise à jour du code :** {datetime.fromtimestamp(os.path.getmtime(__file__)).strftime('%d/%m/%Y à %H:%M')}"
+    f"🛠️ **Dernière mise à jour du script :** {datetime.fromtimestamp(os.path.getmtime(__file__)).strftime('%d/%m/%Y à %H:%M')}"
     if os.path.exists(__file__)
     else ""
 )
@@ -181,27 +186,27 @@ info_code = (
 st.write(f"{info_donnees} &nbsp;&nbsp;|&nbsp;&nbsp; {info_code}" if info_code else info_donnees)
 
 if not os.path.exists(FICHIER_JSON):
-    st.info("👋 Bienvenue ! Veuillez glisser le fichier de données dans la barre latérale pour initialiser l'application.")
+    st.info("👋 Bienvenue ! Activez « 🔄 Mise à jour du fichier » dans la barre latérale pour charger les données.")
 
-# --- Barre latérale : Upload ---
-st.sidebar.header("🔄 Mise à jour du fichier")
-url_ministere = "https://enseignementsup-recherche.gouv.fr"
-st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_ministere)
-fichier_uploade = st.sidebar.file_uploader("2. Glissez le fichier JSON reçu ici :", type=["json"])
+# --- Barre latérale : Upload repliable et persistant ---
+if section_toggle_persistante("🔄 Mise à jour du fichier", "exp_maj_fichier"):
+    url_ministere = "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-operateurs-indicateurs-financiers/exports/json/?lang=fr&timezone=Europe%2FBerlin"
+    st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_ministere)
+    fichier_uploade = st.sidebar.file_uploader("2. Glissez le fichier JSON reçu ici :", type=["json"])
 
-if fichier_uploade is not None:
-    try:
-        contenu_json = json.load(fichier_uploade)
-        with open(FICHIER_JSON, "w", encoding="utf-8") as f:
-            json.dump(contenu_json, f, ensure_ascii=False)
-        st.sidebar.success("🎉 Fichier enregistré avec succès !")
-        st.cache_data.clear()
-        st.rerun()
-    except Exception as e:
-        st.sidebar.error(f"Fichier JSON invalide : {e}")
+    if fichier_uploade is not None:
+        try:
+            contenu_json = json.load(fichier_uploade)
+            with open(FICHIER_JSON, "w", encoding="utf-8") as f:
+                json.dump(contenu_json, f, ensure_ascii=False)
+            st.sidebar.success("🎉 Fichier enregistré avec succès !")
+            st.cache_data.clear()
+            st.rerun()
+        except Exception as e:
+            st.sidebar.error(f"Fichier JSON invalide : {e}")
 
 ##########################################################################################
-# BLOC 2A
+# BLOC 2
 ##########################################################################################
 
 if not df.empty:
@@ -265,7 +270,7 @@ if not df.empty:
             st.rerun()
 
 ##########################################################################################
-# BLOC 2B
+# BLOC 3
 ##########################################################################################
 
     if "multiselect_etabs" not in st.session_state:
@@ -406,7 +411,7 @@ if not df.empty:
         annee_selectionnee = str(liste_annees_filtrees[0]) if liste_annees_filtrees else str(max_annee)
 
 ##########################################################################################
-# BLOC 3
+# BLOC 4
 ##########################################################################################
 
     exclusions = [col_annee, col_etab, "uai_identifiant", "code_de_la_commune", "code_de_l_academie", "code_de_la_region", "rce", "vague", "commune", "academie", "region", "etablissement_id_paysage", "source"]
@@ -521,7 +526,7 @@ if not df.empty:
                 activer_echelle_glob = st.sidebar.checkbox("Ajuster l'échelle (Top National)", value=False, key="cb_echelle_glob")
 
 ##########################################################################################
-# BLOC 4
+# BLOC 5
 ##########################################################################################
 
             # --- Graphique Évolution Historique (Courbes avec cases à cocher et double axe Y) ---
@@ -657,7 +662,7 @@ if not df.empty:
                     st.plotly_chart(fig_line, use_container_width=True)
 
 ##########################################################################################
-# BLOC 5
+# BLOC 6
 ##########################################################################################
 
                 # --- Graphique Évolution Agrégée (Barres verticales) ---
@@ -747,7 +752,7 @@ if not df.empty:
                         liste_dfs_agg.append(df_temp[[col_annee, "Valeur_Agregee", "Texte_Valeur", "Indicateur", "Detail_Popup"]])
 
 ##########################################################################################
-# BLOC 6
+# BLOC 7
 ##########################################################################################
 
                 if liste_dfs_agg:
@@ -844,7 +849,7 @@ if not df.empty:
                 st.info("💡 Sélectionnez des établissements à gauche pour tracer les courbes.")
 
 ##########################################################################################
-# BLOC 7
+# BLOC 8
 ##########################################################################################
 
             st.write("---")
@@ -931,7 +936,7 @@ if not df.empty:
                     glob_max_val = st.sidebar.number_input("Max (Top National) :", value=def_max_glob, step=pas_glob, key="num_max_glob")
 
 ##########################################################################################
-# BLOC 8
+# BLOC 9
 ##########################################################################################
 
                 # --- Palette fixe pour conserver les mêmes couleurs même si une case est décochée ---
@@ -1025,7 +1030,7 @@ if not df.empty:
                         st.info("💡 Sélectionnez des établissements.")
 
 ##########################################################################################
-# BLOC 9
+# BLOC 10
 ##########################################################################################
 
                 with graphe_col2:
@@ -1116,7 +1121,7 @@ if not df.empty:
                 st.info("💡 Veuillez charger un fichier de données.")
 
 ##########################################################################################
-# BLOC 10
+# BLOC 11
 ##########################################################################################
 
             st.write("---")

@@ -563,9 +563,9 @@ if not df.empty:
             st.write("")
 
             tab_evol, tab_comp, tab_data = st.tabs([
-                f"## ⏱️ Évolution historique ({annee_debut} - {annee_fin})",
-                f"## 🏛️ Analyses comparatives ({annee_selectionnee})",
-                f"## 📋 Données détaillées & Export"
+                f"⏱️ Évolution historique ({annee_debut} - {annee_fin})",
+                f"🏛️ Analyses comparatives ({annee_selectionnee})",
+                f"📋 Données détaillées & Export"
             ])
 
 ##########################################################################################

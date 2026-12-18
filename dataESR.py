@@ -116,29 +116,11 @@ def section_toggle_persistante(label, exp_key):
     
     def on_toggle_change():
         nouvel_etat = st.session_state[exp_key]
-        if "expanders" not in config:
-            config["expanders"] = DEFAULT_EXPANDERS.copy()
-        config["expanders"][exp_key] = nouvel_etat
-        save_config(config)
-
-        # À l'ouverture d'un bloc, on recharge toutes ses options sauvegardées depuis le JSON
-        if nouvel_etat:
-            cfg_fraiche = load_config()
-            
-            # 1. Cases à cocher d'alliances, groupes et typologies
-            for cb_k, cb_val in cfg_fraiche.get("checkboxes", {}).items():
-                st.session_state[cb_k] = cb_val
-                
-            # 2. Période d'analyse
-            periode = cfg_fraiche.get("periode_analyse")
-            if isinstance(periode, list) and len(periode) == 2:
-                st.session_state["slider_periode"] = (periode[0], periode[1])
-                
-            # 3. Options des graphiques comparatifs
-            st.session_state["radio_orientation"] = cfg_fraiche.get("orientation_barres", "Horizontale")
-            st.session_state["cb_afficher_valeurs"] = cfg_fraiche.get("afficher_valeurs", False)
-            st.session_state["slider_nb_top"] = cfg_fraiche.get("nb_top", 15)
-            st.session_state["cb_top_univ"] = cfg_fraiche.get("top_univ_seulement", True)
+        cfg_fraiche = load_config()
+        if "expanders" not in cfg_fraiche:
+            cfg_fraiche["expanders"] = DEFAULT_EXPANDERS.copy()
+        cfg_fraiche["expanders"][exp_key] = nouvel_etat
+        save_config(cfg_fraiche)
 
     return st.sidebar.toggle(
         f"**{label}**",
@@ -146,6 +128,7 @@ def section_toggle_persistante(label, exp_key):
         key=exp_key,
         on_change=on_toggle_change
     )
+
 
 # --- Chargement des données ---
 @st.cache_data
@@ -234,6 +217,7 @@ if not df.empty:
                     for k in DEFAULT_EXPANDERS.keys():
                         if k in st.session_state:
                             del st.session_state[k]
+                    st.session_state.pop("cb_states", None)
                     st.sidebar.success("Listes et configuration par défaut rechargées !")
                     st.rerun()
                 except Exception as e:
@@ -273,89 +257,132 @@ if not df.empty:
 # BLOC 3
 ##########################################################################################
 
-    if "multiselect_etabs" not in st.session_state:
-        st.session_state["multiselect_etabs"] = []
-
     checkbox_keys = [
         "cb_udice", "cb_init", "cb_auref", "cb_anvpca",
         "cb_sup", "cb_g1", "cb_g2",
         "cb_sante", "cb_sans", "cb_sci", "cb_droit", "cb_lettres"
     ]
 
-    saved_cb = config.get("checkboxes", {})
-    for k in checkbox_keys:
-        if k not in st.session_state:
-            st.session_state[k] = saved_cb.get(k, False)
+    # Table de correspondance tolérante (ignore les espaces début/fin)
+    map_noms_valides = {e.strip(): e for e in liste_etab}
 
-    def update_selection_from_checkboxes():
-        mapping = {
-            "cb_udice": config["alliances"].get("udice", []),
-            "cb_init": config["alliances"].get("initiative", []),
-            "cb_auref": config["alliances"].get("auref", []),
-            "cb_anvpca": config["alliances"].get("anvpca", []),
-            "cb_sup": config["groupes"].get("superieur", []),
-            "cb_g1": config["groupes"].get("groupe_1", []),
-            "cb_g2": config["groupes"].get("groupe_2", []),
-            "cb_sante": config["typologies"].get("avec_sante", []),
-            "cb_sans": config["typologies"].get("sans_sante", []),
-            "cb_sci": config["typologies"].get("sciences_med", []),
-            "cb_droit": config["typologies"].get("droit_eco", []),
-            "cb_lettres": config["typologies"].get("lettres_shs", []),
+    def filtrer_valides(liste_brute):
+        return [map_noms_valides[e.strip()] for e in liste_brute if e.strip() in map_noms_valides]
+
+    def get_mapping_groupes(cfg_actuelle):
+        return {
+            "cb_udice": filtrer_valides(cfg_actuelle["alliances"].get("udice", [])),
+            "cb_init": filtrer_valides(cfg_actuelle["alliances"].get("initiative", [])),
+            "cb_auref": filtrer_valides(cfg_actuelle["alliances"].get("auref", [])),
+            "cb_anvpca": filtrer_valides(cfg_actuelle["alliances"].get("anvpca", [])),
+            "cb_sup": filtrer_valides(cfg_actuelle["groupes"].get("superieur", [])),
+            "cb_g1": filtrer_valides(cfg_actuelle["groupes"].get("groupe_1", [])),
+            "cb_g2": filtrer_valides(cfg_actuelle["groupes"].get("groupe_2", [])),
+            "cb_sante": filtrer_valides(cfg_actuelle["typologies"].get("avec_sante", [])),
+            "cb_sans": filtrer_valides(cfg_actuelle["typologies"].get("sans_sante", [])),
+            "cb_sci": filtrer_valides(cfg_actuelle["typologies"].get("sciences_med", [])),
+            "cb_droit": filtrer_valides(cfg_actuelle["typologies"].get("droit_eco", [])),
+            "cb_lettres": filtrer_valides(cfg_actuelle["typologies"].get("lettres_shs", [])),
         }
-        
-        groupes_coches = set()
-        current_cb_state = {}
-        cb_sauvegardees = config.get("checkboxes", {})
-        
-        for key, items in mapping.items():
-            val = st.session_state[key] if key in st.session_state else cb_sauvegardees.get(key, False)
-            current_cb_state[key] = val
-            if val:
-                groupes_coches.update(items)
-                
-        valides = [e for e in sorted(list(groupes_coches)) if e in liste_etab]
-        st.session_state["multiselect_etabs"] = valides
-        
-        config["checkboxes"] = current_cb_state
-        save_config(config)
 
-    if not st.session_state["multiselect_etabs"] and any(saved_cb.get(k, False) for k in checkbox_keys):
-        update_selection_from_checkboxes()
+    # Initialisation au premier lancement uniquement
+    if "cb_states" not in st.session_state:
+        saved_cb = config.get("checkboxes", {})
+        st.session_state["cb_states"] = {k: bool(saved_cb.get(k, False)) for k in checkbox_keys}
+        st.session_state["ajouts_manuels"] = set()
+        
+        mapping_init = get_mapping_groupes(config)
+        init_set = set()
+        for k, coche in st.session_state["cb_states"].items():
+            if coche:
+                init_set.update(mapping_init.get(k, []))
+        st.session_state["ms_etabs"] = sorted(list(init_set))
+
+    def on_multiselect_change():
+        # Détecte les ajouts faits manuellement dans la liste déroulante
+        mapping = get_mapping_groupes(config)
+        etabs_des_groupes = set()
+        for k, coche in st.session_state["cb_states"].items():
+            if coche:
+                etabs_des_groupes.update(mapping.get(k, []))
+        
+        selection_actuelle = set(st.session_state.get("ms_etabs", []))
+        st.session_state["ajouts_manuels"] = selection_actuelle - etabs_des_groupes
+
+    def on_checkbox_change(changed_key):
+        nouvel_etat = bool(st.session_state.get(changed_key, False))
+        st.session_state["cb_states"][changed_key] = nouvel_etat
+
+        # Sauvegarde persistante dans le JSON
+        cfg_fraiche = load_config()
+        cfg_fraiche["checkboxes"] = st.session_state["cb_states"].copy()
+        save_config(cfg_fraiche)
+
+        # Si AUCUNE case n'est cochée -> on vide complètement la liste et les ajouts manuels
+        if not any(st.session_state["cb_states"].values()):
+            st.session_state["ajouts_manuels"] = set()
+            st.session_state["ms_etabs"] = []
+            return
+
+        # Sinon : union des groupes cochés + ajouts manuels conservés
+        mapping = get_mapping_groupes(cfg_fraiche)
+        nouvelle_selection = set(st.session_state.get("ajouts_manuels", set()))
+        for k, coche in st.session_state["cb_states"].items():
+            if coche:
+                nouvelle_selection.update(mapping.get(k, []))
+
+        st.session_state["ms_etabs"] = sorted(list(nouvelle_selection))
 
     if section_toggle_persistante("🚀 Alliances d'universités", "exp_alliances"):
-        cb_actuelles = config.get("checkboxes", {})
-        for k in ["cb_udice", "cb_init", "cb_auref", "cb_anvpca"]:
-            if k not in st.session_state:
-                st.session_state[k] = cb_actuelles.get(k, False)
-        st.sidebar.checkbox("🎓 Alliance Udice", key="cb_udice", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("✨ Alliance L'Initiative", key="cb_init", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("🏫 Alliance Auref", key="cb_auref", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("🤝 ANVPCA", key="cb_anvpca", on_change=update_selection_from_checkboxes)
+        for k, label_cb in [
+            ("cb_udice", "🎓 Alliance Udice"),
+            ("cb_init", "✨ Alliance L'Initiative"),
+            ("cb_auref", "🏫 Alliance Auref"),
+            ("cb_anvpca", "🤝 ANVPCA"),
+        ]:
+            st.sidebar.checkbox(
+                label_cb,
+                value=st.session_state["cb_states"].get(k, False),
+                key=k,
+                on_change=on_checkbox_change,
+                args=(k,)
+            )
         
     if section_toggle_persistante("🏛️ Groupes - Code de l'éducation", "exp_groupes"):
-        cb_actuelles = config.get("checkboxes", {})
-        for k in ["cb_sup", "cb_g1", "cb_g2"]:
-            if k not in st.session_state:
-                st.session_state[k] = cb_actuelles.get(k, False)
-        st.sidebar.checkbox("💎 Groupe Supérieur", key="cb_sup", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("🏢 Groupe I", key="cb_g1", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("🏫 Groupe II", key="cb_g2", on_change=update_selection_from_checkboxes)
+        for k, label_cb in [
+            ("cb_sup", "💎 Groupe Supérieur"),
+            ("cb_g1", "🏢 Groupe I"),
+            ("cb_g2", "🏫 Groupe II"),
+        ]:
+            st.sidebar.checkbox(
+                label_cb,
+                value=st.session_state["cb_states"].get(k, False),
+                key=k,
+                on_change=on_checkbox_change,
+                args=(k,)
+            )
 
     if section_toggle_persistante("🧬 Typologie des établissements", "exp_typologies"):
-        cb_actuelles = config.get("checkboxes", {})
-        for k in ["cb_sante", "cb_sans", "cb_sci", "cb_droit", "cb_lettres"]:
-            if k not in st.session_state:
-                st.session_state[k] = cb_actuelles.get(k, False)
-        st.sidebar.checkbox("🩺 Pluridisciplinaire avec santé", key="cb_sante", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("🍃 Pluridisciplinaire sans santé", key="cb_sans", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("🔬 Scientifique et/ou médicale", key="cb_sci", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("⚖️ Tertiaire - Droit et économie", key="cb_droit", on_change=update_selection_from_checkboxes)
-        st.sidebar.checkbox("📚 Tertiaire - Lettres et SHS", key="cb_lettres", on_change=update_selection_from_checkboxes)
+        for k, label_cb in [
+            ("cb_sante", "🩺 Pluridisciplinaire avec santé"),
+            ("cb_sans", "🍃 Pluridisciplinaire sans santé"),
+            ("cb_sci", "🔬 Scientifique et/ou médicale"),
+            ("cb_droit", "⚖️ Tertiaire - Droit et économie"),
+            ("cb_lettres", "📚 Tertiaire - Lettres et SHS"),
+        ]:
+            st.sidebar.checkbox(
+                label_cb,
+                value=st.session_state["cb_states"].get(k, False),
+                key=k,
+                on_change=on_checkbox_change,
+                args=(k,)
+            )
 
     etabs_selectionnes = st.sidebar.multiselect(
         "Sélection manuelle / ajustement :", 
         options=liste_etab, 
-        key="multiselect_etabs"
+        key="ms_etabs",
+        on_change=on_multiselect_change
     )
     
     valeur_stockee = config.get("etab_mis_en_evidence", "Aucune")

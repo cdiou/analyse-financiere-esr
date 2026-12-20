@@ -494,78 +494,117 @@ if not df.empty:
         else:
             if annee_selectionnee:
                 annee_int = int(annee_selectionnee)
-                ind_principal = indicateurs_choisis[0]
-                label_principal = labels_propres[ind_principal]
-                est_ratio_ou_jour = any(m in ind_principal.lower() for m in ["jour", "dizambourg", "ratio", "taux", "part"])
-                unite_kpi = "%" if "dizambourg" in ind_principal.lower() or "taux" in ind_principal.lower() else ("j" if "jour" in ind_principal.lower() else "")
+
+                # Fonction commune pour calculer la valeur globale pondérée sur le même périmètre
+                def calculer_valeur_kpi(df_sub, ind_code, est_ratio_jour):
+                    if df_sub.empty:
+                        return None
+                    ind_low = ind_code.lower()
+                    
+                    if "dizambourg" in ind_low or ("charges_de_personnel" in ind_low and "produits" in ind_low):
+                        c_pers = "charges_de_personnel"
+                        c_prod = "produits_de_fonctionnement_encaissables"
+                        if c_pers in df_sub.columns and c_prod in df_sub.columns:
+                            d_val = df_sub.dropna(subset=[c_pers, c_prod]).copy()
+                            d_val[c_prod] = pd.to_numeric(d_val[c_prod], errors='coerce')
+                            d_val[c_pers] = pd.to_numeric(d_val[c_pers], errors='coerce')
+                            d_val = d_val[d_val[c_prod] > 0]
+                            if not d_val.empty:
+                                return (d_val[c_pers].abs().sum() / d_val[c_prod].sum()) * 100
+                                
+                    elif "jour" in ind_low:
+                        c_num = "tresorerie" if "tresorerie" in ind_low else "fonds_de_roulement_net_global"
+                        c_den = "charges_de_fonctionnement_decaissables"
+                        if c_num in df_sub.columns and c_den in df_sub.columns:
+                            cols_req = [c_den, c_num]
+                            # Périmètre commun strict si les deux colonnes existent dans le dataset
+                            if "tresorerie" in df_sub.columns and "fonds_de_roulement_net_global" in df_sub.columns:
+                                cols_req = [c_den, "tresorerie", "fonds_de_roulement_net_global"]
+                            d_val = df_sub.dropna(subset=cols_req).copy()
+                            for c in cols_req:
+                                d_val[c] = pd.to_numeric(d_val[c], errors='coerce')
+                            d_val = d_val.dropna(subset=cols_req)
+                            d_val = d_val[d_val[c_den] != 0]
+                            if not d_val.empty:
+                                return (d_val[c_num].sum() / d_val[c_den].abs().sum()) * 360
+                                
+                    if df_sub[ind_code].notna().any():
+                        return df_sub[ind_code].mean() if est_ratio_jour else df_sub[ind_code].sum()
+                    return None
 
                 df_kpi_annee = df[(df[col_annee] == annee_int) & (df[col_etab].isin(etabs_selectionnes))].copy()
-                df_kpi_annee[ind_principal] = pd.to_numeric(df_kpi_annee[ind_principal], errors='coerce')
-
                 df_kpi_prec = df[(df[col_annee] == annee_int - 1) & (df[col_etab].isin(etabs_selectionnes))].copy()
-                df_kpi_prec[ind_principal] = pd.to_numeric(df_kpi_prec[ind_principal], errors='coerce')
 
-                kpi_col1, kpi_col2, kpi_col3, kpi_col4 = st.columns(4)
+                # Boucle sur 1 ou 2 indicateurs sélectionnés
+                for idx_kpi, ind_courant in enumerate(indicateurs_choisis):
+                    label_courant = labels_propres[ind_courant]
+                    est_ratio_ou_jour = any(m in ind_courant.lower() for m in ["jour", "dizambourg", "ratio", "taux", "part"])
+                    unite_kpi = "%" if ("dizambourg" in ind_courant.lower() or "taux" in ind_courant.lower()) else ("j" if "jour" in ind_courant.lower() else "")
 
-                with kpi_col1:
-                    st.metric(
-                        label="🏫 Établissements sélectionnés",
-                        value=f"{len(etabs_selectionnes)}",
-                        delta=f"Période {annee_debut}–{annee_fin}",
-                        delta_color="off"
-                    )
+                    df_kpi_annee[ind_courant] = pd.to_numeric(df_kpi_annee[ind_courant], errors='coerce')
+                    df_kpi_prec[ind_courant] = pd.to_numeric(df_kpi_prec[ind_courant], errors='coerce')
 
-                with kpi_col2:
-                    if not df_kpi_annee.empty and df_kpi_annee[ind_principal].notna().any():
-                        val_act = df_kpi_annee[ind_principal].mean() if est_ratio_ou_jour else df_kpi_annee[ind_principal].sum()
-                        titre_kpi2 = f"Moyenne ({annee_int})" if est_ratio_ou_jour else f"Cumul sélection ({annee_int})"
-                        delta_str = None
-                        if not df_kpi_prec.empty and df_kpi_prec[ind_principal].notna().any():
-                            val_prec = df_kpi_prec[ind_principal].mean() if est_ratio_ou_jour else df_kpi_prec[ind_principal].sum()
-                            diff = val_act - val_prec
-                            delta_str = f"{'+' if diff >= 0 else ''}{formater_abrege(diff, unite_kpi)} vs {annee_int - 1}"
-                        st.metric(
-                            label=f"📊 {titre_kpi2}",
-                            value=formater_abrege(val_act, unite_kpi),
-                            delta=delta_str
-                        )
-                    else:
-                        st.metric(label=f"📊 {label_principal}", value="—")
+                    kpi_col1, kpi_col2, kpi_col3, kpi_col4 = st.columns(4)
 
-                with kpi_col3:
-                    if not df_kpi_annee.empty and df_kpi_annee[ind_principal].notna().any():
-                        med_val = df_kpi_annee[ind_principal].median()
-                        st.metric(
-                            label=f"⚖️ Médiane sélection ({annee_int})",
-                            value=formater_abrege(med_val, unite_kpi),
-                            delta=label_principal[:28] + ("…" if len(label_principal) > 28 else ""),
-                            delta_color="off"
-                        )
-                    else:
-                        st.metric(label="⚖️ Médiane sélection", value="—")
-
-                with kpi_col4:
-                    if etab_surbrillance != "Aucune":
-                        df_etab_focus = df[(df[col_annee] == annee_int) & (df[col_etab] == etab_surbrillance)]
-                        if not df_etab_focus.empty and pd.notna(df_etab_focus[ind_principal].iloc[0]):
-                            val_focus = float(df_etab_focus[ind_principal].iloc[0])
+                    with kpi_col1:
+                        if idx_kpi == 0:
                             st.metric(
-                                label=f"🎯 {etab_surbrillance[:25]}",
-                                value=formater_abrege(val_focus, unite_kpi),
-                                delta=f"Exercice {annee_int}",
+                                label="🏫 Établissements sélectionnés",
+                                value=f"{len(etabs_selectionnes)}",
+                                delta=f"Période {annee_debut}–{annee_fin}",
                                 delta_color="off"
                             )
+
+                    with kpi_col2:
+                        val_act = calculer_valeur_kpi(df_kpi_annee, ind_courant, est_ratio_ou_jour)
+                        prefixe = "Global pondéré" if est_ratio_ou_jour else "Cumul sélection"
+                        titre_kpi2 = f"📊 {label_courant} — {prefixe} ({annee_int})"
+                        if val_act is not None:
+                            delta_str = None
+                            val_prec = calculer_valeur_kpi(df_kpi_prec, ind_courant, est_ratio_ou_jour)
+                            if val_prec is not None:
+                                diff = val_act - val_prec
+                                delta_str = f"{'+' if diff >= 0 else ''}{formater_abrege(diff, unite_kpi)} vs {annee_int - 1}"
+                            st.metric(
+                                label=titre_kpi2,
+                                value=formater_abrege(val_act, unite_kpi),
+                                delta=delta_str
+                            )
                         else:
-                            st.metric(label=f"🎯 {etab_surbrillance[:25]}", value="N/D")
-                    else:
-                        st.metric(label="🎯 Focus établissement", value="Aucun", delta="Sélectionnable à gauche", delta_color="off")
+                            st.metric(label=titre_kpi2, value="—")
+
+                    with kpi_col3:
+                        titre_kpi3 = f"⚖️ {label_courant} — Médiane ({annee_int})"
+                        if not df_kpi_annee.empty and df_kpi_annee[ind_courant].notna().any():
+                            med_val = df_kpi_annee[ind_courant].median()
+                            st.metric(
+                                label=titre_kpi3,
+                                value=formater_abrege(med_val, unite_kpi)
+                            )
+                        else:
+                            st.metric(label=titre_kpi3, value="—")
+
+                    with kpi_col4:
+                        if etab_surbrillance != "Aucune":
+                            titre_kpi4 = f"🎯 {label_courant} — {etab_surbrillance}"
+                            df_etab_focus = df[(df[col_annee] == annee_int) & (df[col_etab] == etab_surbrillance)]
+                            if not df_etab_focus.empty and pd.notna(df_etab_focus[ind_courant].iloc[0]):
+                                val_focus = float(df_etab_focus[ind_courant].iloc[0])
+                                st.metric(
+                                    label=titre_kpi4,
+                                    value=formater_abrege(val_focus, unite_kpi)
+                                )
+                            else:
+                                st.metric(label=titre_kpi4, value="N/D")
+                        elif idx_kpi == 0:
+                            st.metric(label="🎯 Focus établissement", value="Aucun", delta="Sélectionnable à gauche", delta_color="off")
 
             st.write("")
 
             tab_evol, tab_comp, tab_data = st.tabs([
                 f"⏱️ Évolution historique ({annee_debut} - {annee_fin})",
                 f"🏛️ Analyses comparatives ({annee_selectionnee})",
-                f"📋 Données détaillées & Export"
+                "📋 Données détaillées & Export"
             ])
 
 ##########################################################################################

@@ -349,7 +349,7 @@ if not df.empty:
 # BLOC 6 : WIDGETS DE FILTRAGE ET PÉRIODE (SIDEBAR)
 ##########################################################################################
 
-    if section_toggle_persistante("🚀 Alliances d'universités", "exp_alliances"):
+    if section_toggle_persistante("🚀 Associations d'universités", "exp_alliances"):
         for k, label_cb in [
             ("cb_udice", "🎓 Alliance Udice"),
             ("cb_init", "✨ Alliance L'Initiative"),

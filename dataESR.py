@@ -11,6 +11,8 @@ import json
 import os
 import io
 from datetime import datetime
+import subprocess
+from zoneinfo import ZoneInfo
 
 st.set_page_config(page_title="Indicateurs Financiers ESR", page_icon="📊", layout="wide")
 
@@ -144,6 +146,25 @@ def section_toggle_persistante(label, exp_key):
 # BLOC 3 : CHARGEMENT DES DONNÉES JSON, EN-TÊTE ET UPLOAD SIDEBAR
 ##########################################################################################
 
+import subprocess
+from zoneinfo import ZoneInfo
+
+TZ_PARIS = ZoneInfo("Europe/Paris")
+
+def get_date_commit_script():
+    try:
+        ts = subprocess.check_output(
+            ["git", "log", "-1", "--format=%ct", os.path.basename(__file__)],
+            stderr=subprocess.DEVNULL
+        ).decode("utf-8").strip()
+        if ts:
+            return datetime.fromtimestamp(int(ts), tz=TZ_PARIS).strftime("%d/%m/%Y à %H:%M")
+    except Exception:
+        pass
+    if os.path.exists(__file__):
+        return datetime.fromtimestamp(os.path.getmtime(__file__), tz=TZ_PARIS).strftime("%d/%m/%Y à %H:%M")
+    return ""
+
 @st.cache_data
 def load_api_json_local(mtime):
     if os.path.exists(FICHIER_JSON):
@@ -166,23 +187,28 @@ file_mtime = os.path.getmtime(FICHIER_JSON) if os.path.exists(FICHIER_JSON) else
 df = load_api_json_local(file_mtime).copy()
 
 st.title("🔎 Analyse multi-indicateurs des opérateurs de l'ESR")
+
+# Date de dépôt enregistrée lors du dernier upload (ou date fichier en secours)
+date_donnees_str = config.get("date_import_donnees")
+if not date_donnees_str and os.path.exists(FICHIER_JSON):
+    date_donnees_str = datetime.fromtimestamp(file_mtime, tz=TZ_PARIS).strftime("%d/%m/%Y à %H:%M")
+
 info_donnees = (
-    f"📅 **Données :** {datetime.fromtimestamp(file_mtime).strftime('%d/%m/%Y à %H:%M')}"
-    if os.path.exists(FICHIER_JSON)
+    f"📅 **Données importées le :** {date_donnees_str}"
+    if date_donnees_str
     else "📅 **Aucun fichier de données chargé**"
 )
-info_code = (
-    f"🛠️ **Script :** {datetime.fromtimestamp(os.path.getmtime(__file__)).strftime('%d/%m/%Y à %H:%M')}"
-    if os.path.exists(__file__)
-    else ""
-)
+
+date_script_str = get_date_commit_script()
+info_code = f"🛠️ **Script (commit GitHub) :** {date_script_str}" if date_script_str else ""
+
 st.caption(f"{info_donnees}  |  {info_code}" if info_code else info_donnees)
 
 if not os.path.exists(FICHIER_JSON):
     st.info("👋 Bienvenue ! Activez « 🔄 Mise à jour du fichier » dans la barre latérale pour charger les données.")
 
 if section_toggle_persistante("🔄 Mise à jour du fichier", "exp_maj_fichier"):
-    url_ministere = "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-operateurs-indicateurs-financiers/exports/json/"
+    url_ministere = "https://enseignementsup-recherche.gouv.fr"
     st.sidebar.link_button("🌐 1. Télécharger via le Navigateur", url_ministere, use_container_width=True)
     fichier_uploade = st.sidebar.file_uploader("2. Glissez le fichier JSON reçu ici :", type=["json"])
 
@@ -191,12 +217,17 @@ if section_toggle_persistante("🔄 Mise à jour du fichier", "exp_maj_fichier")
             contenu_json = json.load(fichier_uploade)
             with open(FICHIER_JSON, "w", encoding="utf-8") as f:
                 json.dump(contenu_json, f, ensure_ascii=False)
+            
+            # Sauvegarde de la date exacte de l'envoi dans config_etablissements.json
+            cfg_fraiche = load_config()
+            cfg_fraiche["date_import_donnees"] = datetime.now(TZ_PARIS).strftime("%d/%m/%Y à %H:%M")
+            save_config(cfg_fraiche)
+
             st.sidebar.success("🎉 Fichier enregistré avec succès !")
             st.cache_data.clear()
             st.rerun()
         except Exception as e:
             st.sidebar.error(f"Fichier JSON invalide : {e}")
-
 
 ##########################################################################################
 # BLOC 4 : PRÉPARATION DU DATAFRAME ET ÉDITION DES LISTES DE GROUPES (SIDEBAR)

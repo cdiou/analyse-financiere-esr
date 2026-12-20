@@ -792,14 +792,35 @@ if not df.empty:
                                 if col_numerateur and col_charges_dec:
                                     df_evt[col_numerateur] = pd.to_numeric(df_evt[col_numerateur], errors='coerce')
                                     df_evt[col_charges_dec] = pd.to_numeric(df_evt[col_charges_dec], errors='coerce')
-                                    df_valide = df_evt.dropna(subset=[col_numerateur, col_charges_dec]).copy()
+                                    
+                                    # Périmètre commun : établissements ayant les charges décaissables ET les deux numérateurs renseignés (si disponibles)
+                                    cols_requises = [col_charges_dec, col_numerateur]
+                                    if col_tresorerie and col_fdr:
+                                        df_evt[col_tresorerie] = pd.to_numeric(df_evt[col_tresorerie], errors='coerce')
+                                        df_evt[col_fdr] = pd.to_numeric(df_evt[col_fdr], errors='coerce')
+                                        cols_requises = [col_charges_dec, col_tresorerie, col_fdr]
+
+                                    df_valide = df_evt.dropna(subset=cols_requises).copy()
                                     df_valide = df_valide[df_valide[col_charges_dec] != 0]
-                                    df_temp = df_valide.groupby(col_annee, as_index=False)[[col_numerateur, col_charges_dec]].sum()
+                                    
+                                    df_temp = df_valide.groupby(col_annee, as_index=False).agg(
+                                        **{
+                                            col_numerateur: (col_numerateur, "sum"),
+                                            col_charges_dec: (col_charges_dec, "sum"),
+                                            "nb_etabs_calc": (col_etab, "nunique")
+                                        }
+                                    )
                                     df_temp["Valeur_Agregee"] = (df_temp[col_numerateur] / df_temp[col_charges_dec].abs()) * 360
                                     label_ind = f"{labels_propres[ind]} (Global 360j)"
                                     df_temp["Texte_Valeur"] = df_temp["Valeur_Agregee"].apply(lambda x: formater_abrege(x, unite="j"))
                                     df_temp["Detail_Popup"] = df_temp.apply(
-                                        lambda r: f"Total {nom_numerateur} : {formater_abrege(r[col_numerateur])} €<br>Total Charges décaissables : {formater_abrege(abs(r[col_charges_dec]))} €",
+                                        lambda r: (
+                                            f"<b>Détail du calcul ({int(r['nb_etabs_calc'])} étab. — base 360 j) :</b><br>"
+                                            f"• Total {nom_numerateur} : {formater_abrege(r[col_numerateur])} €<br>"
+                                            f"• Total Charges décaissables : {formater_abrege(abs(r[col_charges_dec]))} €<br>"
+                                            f"• Charge quotidienne (÷ 360) : {formater_abrege(abs(r[col_charges_dec]) / 360)} € / j<br>"
+                                            f"• Formule : ({formater_abrege(r[col_numerateur])} ÷ {formater_abrege(abs(r[col_charges_dec]))}) × 360 = <b>{formater_abrege(r['Valeur_Agregee'], unite='j')}</b>"
+                                        ),
                                         axis=1
                                     )
                                 else:
